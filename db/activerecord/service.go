@@ -108,6 +108,7 @@ func Get[T any](in Payload, params ...any) (*T, error) {
 	return NewAR[T]().FindOne(args)
 }
 
+
 // Del deletes every T matching Args(in, params...). It refuses to run without
 // a filter, so a bare request can never wipe the table.
 func Del[T any](in Payload, params ...any) (bool, error) {

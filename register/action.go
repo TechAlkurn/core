@@ -175,16 +175,22 @@ func (r *GrpcAction[Req, Res]) HandleMethods(c *gin.Context, ctx context.Context
 	})
 }
 
-// Response builder
-func (r *GrpcAction[Req, Res]) Response(data any) (Res, error) {
+// Response builds a success response carrying data. If any of the optional
+// errors is non-nil it returns the zero Res and those errors instead, so a
+// (value, error) call can be passed straight through:
+//
+//	return r.Response(activerecord.View(in, transform))
+func (r *GrpcAction[Req, Res]) Response(data any, err ...error) (Res, error) {
+	if e := errors.Join(err...); e != nil {
+		var zero Res
+		return zero, e
+	}
 	res := newMessage[Res]()
 	setInt32(res, "status", http.StatusOK)
 	setString(res, "message", "success")
 	if !lib.IsEmpty(data) {
 		if b := lib.ToMarshal(data); !lib.IsEmpty(b) {
 			setBytes(res, "data", b)
-			if isDebug := activerecord.IsDebug(); !isDebug {
-			}
 		}
 	}
 	return res, nil
@@ -198,12 +204,7 @@ func (r *GrpcAction[Req, Res]) Response(data any) (Res, error) {
 //		return helpers.NewAuthItemChild(item).TransformEntity()
 //	})
 func (r *GrpcAction[Req, Res]) View[T any](in Req, transform func(*T) any, params ...any) (Res, error) {
-	rs, err := activerecord.View(in, transform, params...)
-	if err != nil {
-		var zero Res
-		return zero, err
-	}
-	return r.Response(rs)
+	return r.Response(activerecord.View(in, transform, params...))
 }
 
 // View is the package-level form of GrpcAction.View, kept for existing callers.
@@ -351,12 +352,7 @@ func (r *GrpcAction[Req, Res]) RequestLogger(c *gin.Context) {
 }
 
 func (r *GrpcAction[Req, Res]) Wrap(fn func() (any, error)) (Res, error) {
-	rs, err := fn()
-	if err != nil {
-		var zero Res
-		return zero, err
-	}
-	return r.Response(rs)
+	return r.Response(fn())
 }
 
 // Query reads a query-param from the current request without needing the
