@@ -191,20 +191,26 @@ func (r *GrpcAction[Req, Res]) Response(data any) (Res, error) {
 }
 
 // View loads the single T selected by the request (primary_id, or the given
-// params — see activerecord.Args) and responds with transform(item). It is a
-// package-level function rather than a method because generic methods need
-// Go 1.27; T is inferred from transform, Req/Res from r:
+// params — see activerecord.Args) and responds with transform(item). T is
+// inferred from transform:
 //
-//	return register.View(srv.GrpcAction, in, func(item *model.AuthItemChild) any {
+//	return srv.GrpcAction.View(in, func(item *model.AuthItemChild) any {
 //		return helpers.NewAuthItemChild(item).TransformEntity()
 //	})
-func View[T any, Req RequestMessage, Res ResponseMessage](r *GrpcAction[Req, Res], in Req, transform func(*T) any, params ...any) (Res, error) {
+func (r *GrpcAction[Req, Res]) View[T any](in Req, transform func(*T) any, params ...any) (Res, error) {
 	rs, err := activerecord.View(in, transform, params...)
 	if err != nil {
 		var zero Res
 		return zero, err
 	}
 	return r.Response(rs)
+}
+
+// View is the package-level form of GrpcAction.View, kept for existing callers.
+//
+// Deprecated: use r.View(in, transform, params...).
+func View[T any, Req RequestMessage, Res ResponseMessage](r *GrpcAction[Req, Res], in Req, transform func(*T) any, params ...any) (Res, error) {
+	return r.View(in, transform, params...)
 }
 
 // Build gRPC request from gin.Context
