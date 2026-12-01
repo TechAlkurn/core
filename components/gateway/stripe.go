@@ -93,6 +93,7 @@ type StripePayment interface {
 	TerminalReaderLocation(in Request) (result *stripe.TerminalLocation, err error)
 	TerminalReader(location, registration_code string) (*stripe.TerminalReader, error)
 	PaymentIntent(amount float64, currency, customer, paymentMethod string) (*stripe.PaymentIntent, error)
+	TerminalPaymentIntent(amount float64, customer string) (*stripe.PaymentIntent, error)
 	PaymentIntentList(customerID string) (results []*stripe.PaymentIntent)
 	ProcessPaymentIntent(paymentIntent, readerId string) (result *stripe.TerminalReader, err error)
 	PaymentIntentCapture(paymentIntent string) (result *stripe.PaymentIntent, err error)
@@ -1256,7 +1257,12 @@ func (s *stripePayment) StripePos(amount float64, currency string) (result any, 
 	if err != nil {
 		return nil, err
 	}
-	pi, err := s.PaymentIntent(amount, currency, "", "")
+	// Terminal only charges in the account's local currency; refuse rather
+	// than silently charging e.g. 11 GBP for an 11 USD bill.
+	if c := strings.ToLower(strings.TrimSpace(currency)); c != "" && c != strings.ToLower(TerminalCurrency()) {
+		return nil, fmt.Errorf("terminal payments only support %s, got %s", strings.ToUpper(TerminalCurrency()), strings.ToUpper(c))
+	}
+	pi, err := s.TerminalPaymentIntent(amount, "")
 	if err != nil {
 		return nil, err
 	}
@@ -1316,8 +1322,26 @@ func (s *stripePayment) PaymentIntentList(customerID string) (results []*stripe.
 	return
 }
 
+// PaymentIntent creates an ONLINE card PaymentIntent in the bill's currency
+// (any presentment currency the account supports: usd, gbp, eur, sar, aed,
+// egp, ...). It must not include card_present: Stripe then applies the
+// Terminal rule (local currency only, GBP for a GB account) and rejects e.g.
+// usd with card_present_currency_not_supported. In-person reader payments
+// use TerminalPaymentIntent instead.
 func (s *stripePayment) PaymentIntent(amount float64, currency, customer, paymentMethod string) (result *stripe.PaymentIntent, err error) {
+	return s.newPaymentIntent(amount, currency, customer, paymentMethod, "card")
+}
+
+// TerminalPaymentIntent creates a card_present PaymentIntent for a Stripe
+// Terminal reader. Terminal has no multi-currency support, so the currency is
+// always the account's local currency (TerminalCurrency).
+func (s *stripePayment) TerminalPaymentIntent(amount float64, customer string) (result *stripe.PaymentIntent, err error) {
+	return s.newPaymentIntent(amount, TerminalCurrency(), customer, "", "card_present")
+}
+
+func (s *stripePayment) newPaymentIntent(amount float64, currency, customer, paymentMethod, methodType string) (result *stripe.PaymentIntent, err error) {
 	s.LoadStripeKey()
+	currency = strings.ToLower(strings.TrimSpace(currency))
 	if currency == "" {
 		currency = "usd"
 	}
@@ -1332,10 +1356,9 @@ func (s *stripePayment) PaymentIntent(amount float64, currency, customer, paymen
 				RequestThreeDSecure: stripe.String("any"),
 			},
 		}, */
-		PaymentMethodTypes: stripe.StringSlice([]string{
-			"card_present",
-			"card",
-		}),
+		PaymentMethodTypes: stripe.StringSlice([]string{methodType}),
+		// Manual capture: the order/ad forms capture the PI server-side once
+		// it reaches requires_capture, so money is only taken on success.
 		CaptureMethod: stripe.String("manual"),
 	}
 	if !lib.IsEmpty(customer) {
