@@ -143,7 +143,6 @@ func (em *Mailer) Mail() (bool, error) {
 	if lib.Empty(mailerType) {
 		mailerType = "sendgrid"
 	}
-
 	isMail := false
 	switch mailerType {
 	case "sendgrid":

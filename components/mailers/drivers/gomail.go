@@ -47,11 +47,11 @@ func (em *Sender) Gomail(subject *bytes.Buffer, body *bytes.Buffer, mailer map[s
 		}
 	}
 
-	config.Log.Printf("em.To: %v\n", em.To)
-	config.Log.Printf("em.FromEmail: %v\n", em.FromEmail)
-	config.Log.Printf("em.SmtpHost: %v\n", em.SmtpHost)
-	config.Log.Printf("em.SmtpPort: %v\n", em.SmtpPort)
-	config.Log.Printf("em.SmtpUsername: %v\n", em.SmtpUsername)
+	// config.Log.Printf("em.To: %v\n", em.To)
+	// config.Log.Printf("em.FromEmail: %v\n", em.FromEmail)
+	// config.Log.Printf("em.SmtpHost: %v\n", em.SmtpHost)
+	// config.Log.Printf("em.SmtpPort: %v\n", em.SmtpPort)
+	// config.Log.Printf("em.SmtpUsername: %v\n", em.SmtpUsername)
 
 	dialer := gomail.NewDialer(em.SmtpHost, em.SmtpPort, em.SmtpUsername, em.SmtpPassword)
 	// Send Email
