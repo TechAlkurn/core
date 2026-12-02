@@ -695,6 +695,20 @@ func (ar *ActiveRecord[T]) SaveDB(model *T, fields any, tx ...*gorm.DB) (*T, err
 	return &pkModel, nil
 }
 
+// SaveDB is the package-level form of (*ActiveRecord[T]).SaveDB. T is
+// inferred from model, so a form can call
+//
+//	activerecord.SaveDB(frm.FindItem(), frm.Form, frm.Tx())
+//
+// or name it explicitly: activerecord.SaveDB[model.User](item, fields, tx).
+// A nil model is treated as a new record.
+func SaveDB[T any](model *T, fields any, tx ...*gorm.DB) (*T, error) {
+	if model == nil {
+		model = new(T)
+	}
+	return NewAR[T]().SaveDB(model, fields, tx...)
+}
+
 // mysqlLockWaitTimeout is the error number MySQL returns for
 // "Lock wait timeout exceeded; try restarting transaction".
 const mysqlLockWaitTimeout = 1205
