@@ -139,8 +139,11 @@ func (em *Mailer) Mail() (bool, error) {
 		SmtpUsername: em.SmtpUsername,
 		SmtpPassword: em.SmtpPassword,
 	}
+	mailerType := config.GetString("mailer_type")
+	if lib.Empty(mailerType) {
+		mailerType = "sendgrid"
+	}
 
-	mailerType := "sendgrid"
 	isMail := false
 	switch mailerType {
 	case "sendgrid":
