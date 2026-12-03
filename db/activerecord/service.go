@@ -6,9 +6,9 @@ import (
 	"strings"
 
 	"github.com/TechAlkurn/core/action"
+	"github.com/TechAlkurn/core/components/paginate"
 	"github.com/TechAlkurn/core/cons"
 	"github.com/TechAlkurn/core/lib"
-	"github.com/morkid/paginate"
 )
 
 // ErrRecordNotFound is returned by View and Del when the request carries no
@@ -107,7 +107,6 @@ func Get[T any](in Payload, params ...any) (*T, error) {
 	}
 	return NewAR[T]().FindOne(args)
 }
-
 
 // Del deletes every T matching Args(in, params...). It refuses to run without
 // a filter, so a bare request can never wipe the table.
