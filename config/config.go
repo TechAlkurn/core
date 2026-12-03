@@ -289,3 +289,8 @@ var GetUint32 = func(key string) uint32 {
 var GetFloat64 = func(key string) float64 {
 	return lib.ToFloat64(Get(key))
 }
+
+var IsProduction = func() bool {
+	mode := GetString("site_mode")
+	return mode == cons.SITE_MODE_LIVE || mode == cons.SITE_MODE_PRODUCTION
+}
