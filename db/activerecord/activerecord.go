@@ -313,6 +313,22 @@ func FindOneWhere[T any](where any, args ...any) (*T, error) {
 	return &r, nil
 }
 
+// Preload adds a GORM Preload for each named association to stmt; empty
+// names are skipped. Names are the model's relation fields (e.g.
+// "ReviewByUser"), dotted for nested ones ("ReviewByUser.Profile"). A
+// preloaded field is set even when nothing matches: has-many becomes an
+// empty slice, belongs-to / has-one stays nil.
+//
+//	activerecord.Preload(stmt, "ReviewByUser", "ReviewToUser")
+func Preload(stmt *gorm.DB, names ...string) *gorm.DB {
+	for _, name := range names {
+		if name = strings.TrimSpace(name); name != "" {
+			stmt = stmt.Preload(name)
+		}
+	}
+	return stmt
+}
+
 // FindAllJoin loads T with an explicit JOIN clause. For M2M-style relations
 // that FindAllWhere can't express in a single-table query.
 //

@@ -15,6 +15,9 @@ import (
 // usable filter. Same text as the application's enum.RecordNotFound.
 var ErrRecordNotFound = errors.New("Record not found")
 
+// errNoFilter: the request carried no usable filter (Args was empty).
+var errNoFilter = errors.New("activerecord: no filter")
+
 // Payload is the request a form or service reads: the URL query string and
 // the JSON body. The generated *gen.Request satisfies it, so this package
 // stays free of any application/transport import. Implementations must be
@@ -67,11 +70,22 @@ func formOf(in Payload) []byte {
 //		return helpers.NewUserAward(item).Transform()
 //	})
 func Search[T any](in Payload, transform func(*T) any, params ...map[string]any) paginate.Page {
+	return SearchPreload(in, transform, nil, params...)
+}
+
+// SearchPreload is Search that also preloads the named associations of T:
+// each one is loaded for the whole page in one extra query, instead of once
+// per row inside transform. Names are T's relation fields, e.g. the ones the
+// model generator emits:
+//
+//	activerecord.SearchPreload(in, helpers.Transform[model.UserComment],
+//		[]string{"ReviewByUser", "ReviewToUser"})
+func SearchPreload[T any](in Payload, transform func(*T) any, preloads []string, params ...map[string]any) paginate.Page {
 	c := action.Request(queryOf(in))
 	for _, p := range params {
 		c.SetQueryParams(p)
 	}
-	query := NewAR[T]().DataQuery(c, splitList(c.Query("exclude"))...)
+	query := Preload(NewAR[T]().DataQuery(c, splitList(c.Query("exclude"))...), preloads...)
 	items := []*T{}
 	result := paginate.New().With(query).Request(c.Request).Response(&items)
 	pages := make([]any, 0, len(items))
@@ -84,12 +98,19 @@ func Search[T any](in Payload, transform func(*T) any, params ...map[string]any)
 
 // View loads the one T matching Args(in, params...) and returns it transformed.
 func View[T any](in Payload, transform func(*T) any, params ...any) (any, error) {
-	args := Args(in, params...)
-	if len(args) == 0 {
-		return nil, ErrRecordNotFound
-	}
-	item, err := NewAR[T]().FindOne(args)
+	return ViewPreload(in, transform, nil, params...)
+}
+
+// ViewPreload is View that also preloads the named associations of T.
+//
+//	activerecord.ViewPreload(in, helpers.TransformEntity[model.UserComment],
+//		[]string{"ReviewByUser"}, "id")
+func ViewPreload[T any](in Payload, transform func(*T) any, preloads []string, params ...any) (any, error) {
+	item, err := GetPreload[T](in, preloads, params...)
 	if err != nil {
+		if errors.Is(err, errNoFilter) {
+			return nil, ErrRecordNotFound
+		}
 		return nil, recordNotFound(err)
 	}
 	if transform != nil {
@@ -101,11 +122,24 @@ func View[T any](in Payload, transform func(*T) any, params ...any) (any, error)
 // Get loads the one T matching Args(in, params...) and returns the raw model,
 // or nil when there is no filter or no matching row.
 func Get[T any](in Payload, params ...any) (*T, error) {
-	args := Args(in, params...)
-	if len(args) == 0 {
+	item, err := GetPreload[T](in, nil, params...)
+	if errors.Is(err, errNoFilter) {
 		return nil, recordNotFound(ErrRecordNotFound)
 	}
-	return NewAR[T]().FindOne(args)
+	return item, err
+}
+
+// GetPreload is Get that also preloads the named associations of T.
+func GetPreload[T any](in Payload, preloads []string, params ...any) (*T, error) {
+	args := Args(in, params...)
+	if len(args) == 0 {
+		return nil, errNoFilter
+	}
+	var item T
+	if err := Preload(DB(), preloads...).Where(args).First(&item).Error; err != nil {
+		return nil, err
+	}
+	return &item, nil
 }
 
 // Del deletes every T matching Args(in, params...). It refuses to run without
