@@ -359,6 +359,10 @@ func (r *GrpcAction[Req, Res]) Query(key string) string {
 	return r._query(key)
 }
 
+func (r *GrpcAction[Req, Res]) PrimaryId() string {
+	return r._query("primary_id")
+}
+
 func (r *GrpcAction[Req, Res]) Uint8Query(key string) uint8 {
 	return lib.ToUint8(r._query(key))
 }
