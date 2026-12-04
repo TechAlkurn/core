@@ -3,6 +3,7 @@ package activerecord
 import (
 	"errors"
 	"maps"
+	"regexp"
 	"strings"
 
 	"github.com/TechAlkurn/core/action"
@@ -197,6 +198,32 @@ func Del[T any](in Payload, params ...any) (bool, error) {
 		return false, recordNotFound(err)
 	}
 	return true, nil
+}
+
+// validOTPTable: a table name can't be a bound parameter (`?` would make it a
+// string literal), so it is validated and backtick-quoted instead.
+var validOTPTable = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// GenerateOTP returns a random 6-digit code (100000–999999) that no row of
+// tbl already has in its `otp` column, or "" when tbl is not a plain table
+// name, the query fails, or no free code turns up after a few tries.
+func GenerateOTP(tbl string) string {
+	if !validOTPTable.MatchString(tbl) {
+		return ""
+	}
+	sql := "SELECT `mst`.`otp` FROM (SELECT CAST(FLOOR(RAND() * 900000) + 100000 AS UNSIGNED) AS `otp`) `mst` " +
+		"WHERE NOT EXISTS (SELECT 1 FROM `" + tbl + "` `o` WHERE `o`.`otp` = `mst`.`otp`) LIMIT 1"
+	// A random code that is already taken yields no row: draw again.
+	for range 5 {
+		var otp string
+		if err := DB().Raw(sql).Scan(&otp).Error; err != nil {
+			return ""
+		}
+		if otp != "" {
+			return otp
+		}
+	}
+	return ""
 }
 
 // Args builds a WHERE map from the request query. Each param may be:
