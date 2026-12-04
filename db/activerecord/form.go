@@ -104,6 +104,29 @@ func UpdateFormDB(in any, tx ...*gorm.DB) (any, error) {
 	}
 }
 
+// UpdateForm is the typed server-side form of UpdateFormDB: the model comes
+// from T (no "table" key, no registration) and the reloaded row is returned
+// as *T. Any "table"/"tablename" in the map is ignored.
+//
+//	bank, err := activerecord.UpdateForm[model.UserBank](map[string]any{
+//		"fields":     map[string]any{"is_approved": 1, "otp": nil},
+//		"primary_id": map[string]any{"primary_id": primaryId, "otp": otp},
+//	})
+func UpdateForm[T any](in map[string]any, tx ...*gorm.DB) (*T, error) {
+	m := make(map[string]any, len(in)+1)
+	for k, v := range in {
+		if k != "table" && k != "tablename" {
+			m[k] = v
+		}
+	}
+	m["table"] = new(T)
+	out, err := updateFromMap(m, tx...)
+	if err != nil {
+		return nil, err
+	}
+	return out.(*T), nil
+}
+
 func updateFromRequest(in FormRequest, tx ...*gorm.DB) (any, error) {
 	form, err := decodeForm(in.GetForm())
 	if err != nil {
