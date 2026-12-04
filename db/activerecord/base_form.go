@@ -97,10 +97,24 @@ func isNewPrimaryID(primaryID string) bool {
 	return primaryID == "" || primaryID == "0"
 }
 
-// Tx returns the transaction handle the form is bound to (nil = autocommit).
-func (frm *BaseForm[T]) Has(key string) bool { return frm.Mapper.Has(key) }
-func (frm *BaseForm[T]) Get(key string) any  { return frm.Mapper.Get(key) }
-func (frm *BaseForm[T]) Raw(key string) any  { return frm.Mapper.Raw(key)  }
+// Mapper shortcuts: frm.ToString("title") instead of frm.Mapper.ToString("title").
+// Each one forwards to frm.Mapper, so it always reads the current request body
+// (also after SetParams swaps it).
+
+func (frm *BaseForm[T]) Data() map[string]any            { return frm.Mapper.Data() }
+func (frm *BaseForm[T]) Has(key string) bool             { return frm.Mapper.Has(key) }
+func (frm *BaseForm[T]) Lookup(key string) (any, bool)   { return frm.Mapper.Lookup(key) }
+func (frm *BaseForm[T]) Set(key string, val any)         { frm.Mapper.Set(key, val) }
+func (frm *BaseForm[T]) Raw(key string) any              { return frm.Mapper.Raw(key) }
+func (frm *BaseForm[T]) Get(key string) any              { return frm.Mapper.Get(key) }
+func (frm *BaseForm[T]) ToString(key string) string      { return frm.Mapper.ToString(key) }
+func (frm *BaseForm[T]) ToFloat64(key string) float64    { return frm.Mapper.ToFloat64(key) }
+func (frm *BaseForm[T]) ToInt(key string) int            { return frm.Mapper.ToInt(key) }
+func (frm *BaseForm[T]) ToUint(key string) uint          { return frm.Mapper.ToUint(key) }
+func (frm *BaseForm[T]) ToUint32(key string) uint32      { return frm.Mapper.ToUint32(key) }
+func (frm *BaseForm[T]) ToMap(key string) map[string]any { return frm.Mapper.ToMap(key) }
+func (frm *BaseForm[T]) ToSlice(key string) []any        { return frm.Mapper.ToSlice(key) }
+func (frm *BaseForm[T]) ToList(key string) []string      { return frm.Mapper.ToList(key) }
 
 // Tx returns the transaction handle the form is bound to (nil = autocommit).
 func (frm *BaseForm[T]) Tx() *gorm.DB { return frm.tx }
