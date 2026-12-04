@@ -2,7 +2,6 @@ package model
 
 import (
 	"github.com/TechAlkurn/core/db/activerecord"
-
 	"gorm.io/gorm"
 )
 
@@ -18,6 +17,9 @@ type AuthRule struct {
 	Data      *string `gorm:"column:data;type:blob;default:null;" json:"data"`
 	CreatedAt uint32  `gorm:"column:created_at;type:int(11) unsigned;not null;autoCreateTime;" json:"created_at"`
 	UpdatedAt uint32  `gorm:"column:updated_at;type:int(11) unsigned;not null;autoCreateTime;autoUpdateTime;" json:"updated_at"`
+
+	// Relations, filled only by Preload("<Field>"); read-only, so saving never writes them.
+	AuthItems []*AuthItem `gorm:"foreignKey:RuleName;references:Name;->" json:"-"`
 }
 
 func (m *AuthRule) TableName() string {
@@ -41,6 +43,9 @@ func (m *AuthRule) IsValid(key string, value any) bool {
 func (m *AuthRule) GetData() string { return activerecord.Deref(m.Data) }
 
 func (m *AuthRule) GetAuthItemsModel() ([]*AuthItem, error) {
+	if m.AuthItems != nil {
+		return m.AuthItems, nil
+	}
 	return activerecord.FindAllWhere[AuthItem]("`rule_name` = ?", m.Name)
 }
 

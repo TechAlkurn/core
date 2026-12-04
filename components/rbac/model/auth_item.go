@@ -2,7 +2,6 @@ package model
 
 import (
 	"github.com/TechAlkurn/core/db/activerecord"
-
 	"gorm.io/gorm"
 )
 
@@ -21,6 +20,12 @@ type AuthItem struct {
 	Data        *string `gorm:"column:data;type:blob;default:null;" json:"data"`
 	CreatedAt   uint32  `gorm:"column:created_at;type:int(11) unsigned;not null;autoCreateTime;" json:"created_at"`
 	UpdatedAt   uint32  `gorm:"column:updated_at;type:int(11) unsigned;not null;autoCreateTime;autoUpdateTime;" json:"updated_at"`
+
+	// Relations, filled only by Preload("<Field>"); read-only, so saving never writes them.
+	AuthAssignments   []*AuthAssignment `gorm:"foreignKey:ItemName;references:Name;->" json:"-"`
+	RuleNameAuthRule  *AuthRule         `gorm:"foreignKey:RuleName;references:Name;->" json:"-"`
+	AuthItemChildren  []*AuthItemChild  `gorm:"foreignKey:Child;references:Name;->" json:"-"`
+	AuthItemChildren0 []*AuthItemChild  `gorm:"foreignKey:Parent;references:Name;->" json:"-"`
 }
 
 func (m *AuthItem) TableName() string {
@@ -48,18 +53,39 @@ func (m *AuthItem) GetRuleName() string { return activerecord.Deref(m.RuleName) 
 func (m *AuthItem) GetData() string { return activerecord.Deref(m.Data) }
 
 func (m *AuthItem) GetAuthAssignmentsModel() ([]*AuthAssignment, error) {
+	if m.AuthAssignments != nil {
+		return m.AuthAssignments, nil
+	}
 	return activerecord.FindAllWhere[AuthAssignment]("`item_name` = ?", m.Name)
 }
 
+// ItemUsers loads the users assigned to this item as the host's own user model U
+// (core can't import host models). U's table must be `user`, as in Yii2.
+func ItemUsers[U any](m *AuthItem) ([]*U, error) {
+	return activerecord.FindAllJoin[U]("join `auth_assignment` on `auth_assignment`.`user_id` = `user`.`id`", "`auth_assignment`.`item_name` = ?", m.Name)
+}
+
 func (m *AuthItem) GetRuleNameModel() (*AuthRule, error) {
-	return activerecord.FindOneWhere[AuthRule]("`name` = ?", m.RuleName)
+	if m.RuleNameAuthRule != nil {
+		return m.RuleNameAuthRule, nil
+	}
+	if m.RuleName == nil {
+		return nil, nil
+	}
+	return activerecord.FindOneWhere[AuthRule]("`name` = ?", *m.RuleName)
 }
 
 func (m *AuthItem) GetAuthItemChildrenModel() ([]*AuthItemChild, error) {
+	if m.AuthItemChildren != nil {
+		return m.AuthItemChildren, nil
+	}
 	return activerecord.FindAllWhere[AuthItemChild]("`child` = ?", m.Name)
 }
 
 func (m *AuthItem) GetAuthItemChildren0Model() ([]*AuthItemChild, error) {
+	if m.AuthItemChildren0 != nil {
+		return m.AuthItemChildren0, nil
+	}
 	return activerecord.FindAllWhere[AuthItemChild]("`parent` = ?", m.Name)
 }
 

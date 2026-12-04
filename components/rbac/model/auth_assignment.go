@@ -2,7 +2,6 @@ package model
 
 import (
 	"github.com/TechAlkurn/core/db/activerecord"
-
 	"gorm.io/gorm"
 )
 
@@ -17,6 +16,9 @@ type AuthAssignment struct {
 	UserId    uint32  `gorm:"primaryKey;index:idx_user_id;column:user_id;type:int(10) unsigned;not null;" json:"user_id"`
 	ItemName  string  `gorm:"primaryKey;column:item_name;type:varchar(64);not null;" json:"item_name"`
 	CreatedAt *uint32 `gorm:"column:created_at;type:int(10) unsigned;default:null;autoCreateTime;" json:"created_at"`
+
+	// Relations, filled only by Preload("<Field>"); read-only, so saving never writes them.
+	ItemNameAuthItem *AuthItem `gorm:"foreignKey:ItemName;references:Name;->" json:"-"`
 }
 
 func (m *AuthAssignment) TableName() string {
@@ -40,7 +42,16 @@ func (m *AuthAssignment) IsValid(key string, value any) bool {
 func (m *AuthAssignment) GetCreatedAt() uint32 { return activerecord.Deref(m.CreatedAt) }
 
 func (m *AuthAssignment) GetItemNameModel() (*AuthItem, error) {
+	if m.ItemNameAuthItem != nil {
+		return m.ItemNameAuthItem, nil
+	}
 	return activerecord.FindOneWhere[AuthItem]("`name` = ?", m.ItemName)
+}
+
+// AssignmentUser loads the assignment's user as the host's own user model U
+// (core can't import host models), matched on U's `id` column.
+func AssignmentUser[U any](m *AuthAssignment) (*U, error) {
+	return activerecord.FindOneWhere[U]("`id` = ?", m.UserId)
 }
 
 func (m *AuthAssignment) SaveDB(fields any, tx ...*gorm.DB) (*AuthAssignment, error) {

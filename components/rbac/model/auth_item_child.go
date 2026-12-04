@@ -2,7 +2,6 @@ package model
 
 import (
 	"github.com/TechAlkurn/core/db/activerecord"
-
 	"gorm.io/gorm"
 )
 
@@ -16,6 +15,10 @@ type AuthItemChild struct {
 	activerecord.ActiveRecord[AuthItemChild]
 	Parent string `gorm:"primaryKey;column:parent;type:varchar(64);not null;" json:"parent"`
 	Child  string `gorm:"primaryKey;index:idx_child;column:child;type:varchar(64);not null;" json:"child"`
+
+	// Relations, filled only by Preload("<Field>"); read-only, so saving never writes them.
+	Child0  *AuthItem `gorm:"foreignKey:Child;references:Name;->" json:"-"`
+	Parent0 *AuthItem `gorm:"foreignKey:Parent;references:Name;->" json:"-"`
 }
 
 func (m *AuthItemChild) TableName() string {
@@ -37,10 +40,16 @@ func (m *AuthItemChild) IsValid(key string, value any) bool {
 }
 
 func (m *AuthItemChild) GetChild0Model() (*AuthItem, error) {
+	if m.Child0 != nil {
+		return m.Child0, nil
+	}
 	return activerecord.FindOneWhere[AuthItem]("`name` = ?", m.Child)
 }
 
 func (m *AuthItemChild) GetParent0Model() (*AuthItem, error) {
+	if m.Parent0 != nil {
+		return m.Parent0, nil
+	}
 	return activerecord.FindOneWhere[AuthItem]("`name` = ?", m.Parent)
 }
 
