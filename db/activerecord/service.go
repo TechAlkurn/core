@@ -9,6 +9,8 @@ import (
 	"github.com/TechAlkurn/core/components/paginate"
 	"github.com/TechAlkurn/core/cons"
 	"github.com/TechAlkurn/core/lib"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // ErrRecordNotFound is returned by View and Del when the request carries no
@@ -144,12 +146,54 @@ func GetPreload[T any](in Payload, preloads []string, params ...any) (*T, error)
 
 // Del deletes every T matching Args(in, params...). It refuses to run without
 // a filter, so a bare request can never wipe the table.
+//
+// A param of type func(*T) error is a guard (Args ignores it): every matching
+// row is loaded and locked, and the delete only runs if each guard returns
+// nil for each row; the first error aborts it. Checks and delete share one
+// transaction, so rows cannot change in between. With guards, deleting
+// nothing returns ErrRecordNotFound.
+//
+//	activerecord.Del[model.UserAward](in, func(item *model.UserAward) error {
+//		if !reqctx.IsOwner(item.UserId) {
+//			return errors.New("no permission")
+//		}
+//		return nil
+//	})
 func Del[T any](in Payload, params ...any) (bool, error) {
 	args := Args(in, params...)
 	if len(args) == 0 {
 		return false, ErrRecordNotFound
 	}
-	if err := NewAR[T]().DeleteAll(args); err != nil {
+	var guards []func(*T) error
+	for _, p := range params {
+		if g, ok := p.(func(*T) error); ok {
+			guards = append(guards, g)
+		}
+	}
+	if len(guards) == 0 {
+		if err := NewAR[T]().DeleteAll(args); err != nil {
+			return false, recordNotFound(err)
+		}
+		return true, nil
+	}
+	err := Transaction(func(tx *gorm.DB) error {
+		var items []*T
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where(args).Find(&items).Error; err != nil {
+			return err
+		}
+		if len(items) == 0 {
+			return ErrRecordNotFound
+		}
+		for _, item := range items {
+			for _, guard := range guards {
+				if err := guard(item); err != nil {
+					return err
+				}
+			}
+		}
+		return NewAR[T]().DeleteAllTx(tx, args)
+	})
+	if err != nil {
 		return false, recordNotFound(err)
 	}
 	return true, nil
