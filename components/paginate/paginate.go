@@ -7,7 +7,8 @@
 // Recognised request parameters (GET query string or POST JSON body):
 //
 //	page     zero-based page number (Config.PageStart shifts it)
-//	size     rows per page (Config.DefaultSize when empty, capped by Config.MaxSize)
+//	size     rows per page (Config.DefaultSize when empty, capped by Config.MaxSize);
+//	         SizeAll (-1) returns every row on one page
 //	sort     comma-separated columns, "-col" for descending
 //	order    "desc" makes every sort column without a "-" descending
 //	filters  JSON filter array, see filter.go
@@ -31,6 +32,10 @@ import (
 
 	"gorm.io/gorm"
 )
+
+// SizeAll as the size parameter returns every matching row on a single page
+// (no LIMIT), or at most Config.MaxSize rows when that is set.
+const SizeAll int64 = -1
 
 // Config customises a Pagination. The zero value is ready to use.
 type Config struct {
@@ -147,7 +152,10 @@ func (r *ResponseContext) Response(res any) Page {
 		return r.fail(page, err)
 	}
 
-	find := base.Session(&gorm.Session{}).Limit(int(q.size)).Offset(int(q.offset))
+	find := base.Session(&gorm.Session{})
+	if !q.all {
+		find = find.Limit(int(q.size)).Offset(int(q.offset))
+	}
 	for name, args := range r.stmt.Statement.Preloads {
 		find = find.Preload(name, args...)
 	}
@@ -160,7 +168,12 @@ func (r *ResponseContext) Response(res any) Page {
 	}
 
 	page.Visible = rs.RowsAffected
-	page.TotalPages = (page.Total + q.size - 1) / q.size
+	switch {
+	case q.all && page.Total > 0:
+		page.TotalPages = 1
+	case !q.all:
+		page.TotalPages = (page.Total + q.size - 1) / q.size
+	}
 	page.MaxPage = r.config.PageStart
 	if page.TotalPages > 0 {
 		page.MaxPage = page.TotalPages - 1 + r.config.PageStart
@@ -184,6 +197,7 @@ func (r *ResponseContext) fail(page Page, err error) Page {
 
 type builtQuery struct {
 	page, size, offset int64
+	all                bool // SizeAll: no LIMIT / OFFSET
 	sorts              []string
 	where              string
 	args               []any
@@ -192,7 +206,14 @@ type builtQuery struct {
 // build turns the request into page/offset, quoted ORDER BY terms and a WHERE clause.
 func (r *ResponseContext) build() (builtQuery, error) {
 	q := builtQuery{size: r.req.Size, page: r.req.Page}
-	if q.size <= 0 {
+	switch {
+	case q.size == SizeAll && r.config.MaxSize > 0:
+		q.size = r.config.MaxSize // "all" never exceeds the configured cap
+		q.page = r.config.PageStart
+	case q.size == SizeAll:
+		q.all = true
+		q.page = r.config.PageStart
+	case q.size <= 0:
 		q.size = r.config.DefaultSize
 	}
 	if r.config.MaxSize > 0 && q.size > r.config.MaxSize {
@@ -201,7 +222,9 @@ func (r *ResponseContext) build() (builtQuery, error) {
 	if q.page < r.config.PageStart {
 		q.page = r.config.PageStart
 	}
-	q.offset = (q.page - r.config.PageStart) * q.size
+	if !q.all {
+		q.offset = (q.page - r.config.PageStart) * q.size
+	}
 
 	desc := strings.EqualFold(r.req.Order, "desc")
 	for _, col := range strings.Split(r.req.Sort, ",") {

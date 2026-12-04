@@ -109,6 +109,36 @@ func TestMaxSize(t *testing.T) {
 	}
 }
 
+func TestSizeAll(t *testing.T) {
+	db, sqls, vars := dryDB(t)
+	items := []*user{}
+	page := New().With(db.Model(&user{})).Request("size=-1&page=3").Response(&items)
+	if page.RawError != nil {
+		t.Fatalf("unexpected error: %v", page.RawError)
+	}
+	find := (*sqls)[1]
+	if strings.Contains(find, "LIMIT") || strings.Contains(find, "OFFSET") || len((*vars)[1]) != 0 {
+		t.Errorf("find query should be unlimited: %s %v", find, (*vars)[1])
+	}
+	if page.Size != SizeAll || page.Page != 0 || !page.First || !page.Last {
+		t.Errorf("page = %+v", page)
+	}
+
+	// MaxSize still caps "all".
+	db, _, vars = dryDB(t)
+	page = New(&Config{MaxSize: 50}).With(db.Model(&user{})).Request("size=-1").Response(&items)
+	if page.Size != 50 || !reflect.DeepEqual((*vars)[1], []any{50}) {
+		t.Errorf("size = %d, vars = %v", page.Size, (*vars)[1])
+	}
+
+	// Other negative sizes keep the default.
+	db, _, vars = dryDB(t)
+	page = New().With(db.Model(&user{})).Request("size=-5").Response(&items)
+	if page.Size != 10 || !reflect.DeepEqual((*vars)[1], []any{10}) {
+		t.Errorf("size = %d, vars = %v", page.Size, (*vars)[1])
+	}
+}
+
 func TestRejectsInjection(t *testing.T) {
 	cases := map[string]string{
 		"operator":     `[["id","= 1 OR 1 =","1"]]`,
