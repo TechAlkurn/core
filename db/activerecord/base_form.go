@@ -98,6 +98,11 @@ func isNewPrimaryID(primaryID string) bool {
 }
 
 // Tx returns the transaction handle the form is bound to (nil = autocommit).
+func (frm *BaseForm[T]) Has(key string) bool { return frm.Mapper.Has(key) }
+func (frm *BaseForm[T]) Get(key string) any  { return frm.Mapper.Get(key) }
+func (frm *BaseForm[T]) Raw(key string) any  { return frm.Mapper.Raw(key)  }
+
+// Tx returns the transaction handle the form is bound to (nil = autocommit).
 func (frm *BaseForm[T]) Tx() *gorm.DB { return frm.tx }
 
 // QueryString returns the current query string, including any params merged
