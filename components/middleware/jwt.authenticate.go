@@ -26,7 +26,12 @@ var verifyToken = func(token string) (reqctx.Identity, error) {
 	if err != nil {
 		return reqctx.Identity{}, err
 	}
-	return reqctx.Identity{UserID: user["id"].(uint32), Username: user["username"].(string), Email: user["email"].(string)}, nil
+	// Comma-ok: a missing or NULL column must not panic. A zero UserID is
+	// rejected by authenticate.
+	id, _ := user["id"].(uint32)
+	username, _ := user["username"].(string)
+	email, _ := user["email"].(string)
+	return reqctx.Identity{UserID: id, Username: username, Email: email}, nil
 }
 
 // RequestContext seeds every request's context with its language, so routes

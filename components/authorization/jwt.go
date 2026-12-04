@@ -66,7 +66,7 @@ func (srv *jwtService) VerifyToken(authorization string) (user map[string]any, e
 	loginId := lib.ToUint32(claims["logged_id"])
 	db := activerecord.Raw("SELECT * from `user` WHERE `id` = ?", loginId).Scan(&user)
 	// config.Log.Printf("user: %v\n", user)
-	if err = db.Error; err != nil {
+	if err = db.Error; err != nil || lib.IsEmpty(user) {
 		return nil, errors.New(cons.AuthNotExist)
 	}
 	return user, nil
