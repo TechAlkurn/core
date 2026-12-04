@@ -94,6 +94,12 @@ func (r *Context) HasQueryParam(key string) bool {
 	return exists
 }
 
+func SetRequest(url *url.URL, key string) string {
+	q := url.Query()
+	q.Set("key", key)
+	return q.Encode()
+}
+
 // SetQueryParam replaces every value of param with value. The first occurrence
 // keeps its position, and a new param goes at the end. Other params are left
 // exactly as they were, so their order and encoding are kept.
