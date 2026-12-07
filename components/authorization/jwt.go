@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -75,6 +76,7 @@ func (srv *jwtService) VerifyToken(authorization string) (user map[string]any, e
 type jwtClaim struct {
 	LoggedId uint32 `json:"logged_id"`
 	AuthKey  string `json:"auth_key"`
+	Source   string `json:"source"`
 	jwt.RegisteredClaims
 }
 
@@ -96,13 +98,23 @@ func (srv *jwtService) GenerateToken(userId uint32) string {
 	if err != nil {
 		panic(err)
 	}
+	sourceName := "frontend"
+	if _, file, _, ok := runtime.Caller(1); ok {
+		if strings.Contains(file, "backend") {
+			sourceName = "backend"
+		}
+		if strings.Contains(file, "frontend") {
+			sourceName = "frontend"
+		}
+	}
 	_ = activerecord.Exec("UPDATE `user` SET `auth_key` = ?, `refresh_token` = ? WHERE `id` = ?", authKey, refreshToken, userId)
 	claims := &jwtClaim{
 		userId,
 		authKey,
+		sourceName,
 		jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour * 24 * 365 * 5)),
-			Issuer:    os.Getenv("SITE_NAME"),
+			Issuer:    tokenIssuer(sourceName),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
 		},
 	}
@@ -113,4 +125,18 @@ func (srv *jwtService) GenerateToken(userId uint32) string {
 		panic(err)
 	}
 	return t
+}
+
+// tokenIssuer returns the iss claim for a token issued by source:
+// beapi.<DOMAIN_NAME> for "backend", feapi.<DOMAIN_NAME> otherwise. Without
+// DOMAIN_NAME it falls back to SITE_NAME, the issuer used before.
+func tokenIssuer(source string) string {
+	domain := strings.TrimSpace(os.Getenv("DOMAIN_NAME"))
+	if domain == "" {
+		return os.Getenv("SITE_NAME")
+	}
+	if source == "backend" {
+		return "beapi." + domain
+	}
+	return "feapi." + domain
 }
