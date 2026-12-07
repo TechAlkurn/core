@@ -61,3 +61,36 @@ func TestRequireLoginBadAuthPanics(t *testing.T) {
 	}()
 	RequireLogin(map[string]any{"auth": "admin"})
 }
+
+func TestRequireLoginAppliesDefaults(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	origGet := config.GetString
+	config.GetString = func(string) string { return "" }
+	defer func() { config.GetString = origGet }()
+
+	var hasDeadline bool
+	var inFlight int
+	r := gin.New()
+	r.Use(RequireLogin(map[string]any{"skip": []string{"list"}}))
+	r.Use(HandlerFuncs...) // installing both must not take two slots
+	r.GET("/x", func(c *gin.Context) {
+		_, hasDeadline = c.Request.Context().Deadline()
+		inFlight = len(defaultLimiter.sem)
+		c.Status(http.StatusOK)
+	})
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/x?key=list", nil))
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", w.Code)
+	}
+	if !hasDeadline {
+		t.Error("request context has no deadline")
+	}
+	if inFlight != 1 {
+		t.Errorf("limiter slots held = %d, want 1", inFlight)
+	}
+	if n := len(defaultLimiter.sem); n != 0 {
+		t.Errorf("limiter slots after request = %d, want 0", n)
+	}
+}

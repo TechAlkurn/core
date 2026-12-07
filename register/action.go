@@ -78,10 +78,9 @@ type (
 	GrpcHandlerFn[Req RequestMessage, Res ResponseMessage] func(context.Context, Req, ...grpc.CallOption) (Res, error)
 )
 
-var HandlerFuncs = []gin.HandlerFunc{
-	middleware.ConcurrencyLimiter(100),
-	middleware.RequestTimeout(30 * time.Second),
-}
+// HandlerFuncs is the default concurrency limit and request timeout. It
+// shares one limiter with middleware.RequireLogin, which already applies it.
+var HandlerFuncs = middleware.HandlerFuncs
 
 // NewGrpcAction builds a GrpcAction for the host's generated message types:
 //

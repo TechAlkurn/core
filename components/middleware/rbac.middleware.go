@@ -180,16 +180,18 @@ func candidateNames(prefix, key, method string) []string {
 // token but still pick up the caller's identity when one is sent. The
 // lists may be []string, []any (as decoded from JSON) or a single string.
 //
-// RequireLogin replaces FrontendMiddleware / BackendMiddleware on a group;
-// don't install both, or the token is verified twice. Frontend controller:
+// Every request, login or not, also gets the register.HandlerFuncs limits
+// (DefaultMaxConcurrent in flight, DefaultRequestTimeout deadline).
+//
+// RequireLogin replaces FrontendMiddleware / BackendMiddleware and
+// register.HandlerFuncs on a group; don't install the auth middleware too,
+// or the token is verified twice. Frontend controller:
 //
 //	gr.Use(middleware.RequireFrontendLogin(map[string]any{"skip": []string{"list"}}, "inquiry"))
-//	gr.Use(register.HandlerFuncs...)
 //
 // Backend controller:
 //
 //	gr.Use(middleware.RequireBackendLogin(map[string]any{"skip": []string{"config"}}))
-//	gr.Use(register.HandlerFuncs...)
 /*
 ┌──────────────────────────────────────────┬────────────────────────────────────────────────────┐
 │                  params                  │          Which ?key= values need a login           │
@@ -227,8 +229,8 @@ func RequireBackendLogin(params map[string]any, pgs ...string) gin.HandlerFunc {
 	return RequireLoginWith(BackendMiddleware(pgs...), params)
 }
 
-// RequireLoginWith runs auth only for the ?key= values params selects (see
-// RequireLogin); "auth" and "public" in params are ignored here. auth must
+// RequireLoginWith applies the default limits to every request and runs
+// auth only for the ?key= values params selects (see RequireLogin); "auth" and "public" in params are ignored here. auth must
 // call c.Next() on success or abort, as FrontendMiddleware and
 // BackendMiddleware do.
 func RequireLoginWith(auth gin.HandlerFunc, params map[string]any) gin.HandlerFunc {
@@ -238,12 +240,14 @@ func RequireLoginWith(auth gin.HandlerFunc, params map[string]any) gin.HandlerFu
 	required, hasRequired := stringList(params, "required")
 	skip, _ := stringList(params, "skip")
 	return func(c *gin.Context) {
-		key := c.Query("key")
-		if slices.Contains(skip, key) || (hasRequired && !slices.Contains(required, key)) {
-			c.Next()
-			return
-		}
-		auth(c) // aborts without a valid token, otherwise calls c.Next()
+		withDefaults(c, func() {
+			key := c.Query("key")
+			if slices.Contains(skip, key) || (hasRequired && !slices.Contains(required, key)) {
+				c.Next()
+				return
+			}
+			auth(c) // aborts without a valid token, otherwise calls c.Next()
+		})
 	}
 }
 
