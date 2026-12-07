@@ -160,9 +160,9 @@ func candidateNames(prefix, key, method string) []string {
 	return out
 }
 
-// RequireLogin runs FrontendMiddleware's token check for the selected
-// ?key= values and lets every other request straight through. params picks
-// the keys:
+// RequireLogin runs a token check for the selected ?key= values and lets
+// every other request straight through. params picks the keys and the
+// check:
 //
 //	RequireLogin(nil)                                       // every key needs login
 //	RequireLogin(map[string]any{"skip": []string{"list"}})  // all keys except "list"
@@ -170,10 +170,26 @@ func candidateNames(prefix, key, method string) []string {
 //	                                                        // only "save" and "delete"
 //	RequireLogin(map[string]any{"required": []string{"save", "list"}, "skip": []string{"list"}})
 //	                                                        // "save" only — skip wins
+//	RequireLogin(map[string]any{"auth": "backend", "public": []string{"inquiry"}})
+//	                                                        // BackendMiddleware("inquiry")
 //
 // With "required" set, only those keys are checked; without it, every key
-// is. Keys in "skip" are never checked. The lists may be []string or []any
-// (as decoded from JSON).
+// is. Keys in "skip" are never checked. "auth" picks the check: "frontend"
+// (default, FrontendMiddleware) or "backend" (BackendMiddleware). "public"
+// is passed to that middleware as its pgs, so those keys work without a
+// token but still pick up the caller's identity when one is sent. The
+// lists may be []string, []any (as decoded from JSON) or a single string.
+//
+// RequireLogin replaces FrontendMiddleware / BackendMiddleware on a group;
+// don't install both, or the token is verified twice. Frontend controller:
+//
+//	gr.Use(middleware.RequireFrontendLogin(map[string]any{"skip": []string{"list"}}, "inquiry"))
+//	gr.Use(register.HandlerFuncs...)
+//
+// Backend controller:
+//
+//	gr.Use(middleware.RequireBackendLogin(map[string]any{"skip": []string{"config"}}))
+//	gr.Use(register.HandlerFuncs...)
 /*
 ┌──────────────────────────────────────────┬────────────────────────────────────────────────────┐
 │                  params                  │          Which ?key= values need a login           │
@@ -188,7 +204,37 @@ func candidateNames(prefix, key, method string) []string {
 └──────────────────────────────────────────┴────────────────────────────────────────────────────┘
 */
 func RequireLogin(params map[string]any) gin.HandlerFunc {
-	auth := FrontendMiddleware()
+	public, _ := stringList(params, "public")
+	switch auth := lib.ToString(params["auth"]); auth {
+	case "", "frontend":
+		return RequireLoginWith(FrontendMiddleware(public...), params)
+	case "backend":
+		return RequireLoginWith(BackendMiddleware(public...), params)
+	default:
+		panic("middleware.RequireLogin: params[\"auth\"] must be \"frontend\" or \"backend\", got " + auth)
+	}
+}
+
+// RequireFrontendLogin is RequireLogin with FrontendMiddleware(pgs...) as
+// the check, for frontend controllers.
+func RequireFrontendLogin(params map[string]any, pgs ...string) gin.HandlerFunc {
+	return RequireLoginWith(FrontendMiddleware(pgs...), params)
+}
+
+// RequireBackendLogin is RequireLogin with BackendMiddleware(pgs...) as
+// the check, for backend (admin) controllers.
+func RequireBackendLogin(params map[string]any, pgs ...string) gin.HandlerFunc {
+	return RequireLoginWith(BackendMiddleware(pgs...), params)
+}
+
+// RequireLoginWith runs auth only for the ?key= values params selects (see
+// RequireLogin); "auth" and "public" in params are ignored here. auth must
+// call c.Next() on success or abort, as FrontendMiddleware and
+// BackendMiddleware do.
+func RequireLoginWith(auth gin.HandlerFunc, params map[string]any) gin.HandlerFunc {
+	if auth == nil {
+		panic("middleware.RequireLoginWith: auth is nil")
+	}
 	required, hasRequired := stringList(params, "required")
 	skip, _ := stringList(params, "skip")
 	return func(c *gin.Context) {
