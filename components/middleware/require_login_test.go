@@ -42,9 +42,10 @@ func TestRequireLogin(t *testing.T) {
 		{"not required passes", RequireLogin(map[string]any{"required": []string{"save"}}), "list", "", true},
 		{"backend needs token", RequireLogin(map[string]any{"auth": "backend"}), "save", "", false},
 		{"backend public page", RequireLogin(map[string]any{"auth": "backend", "public": []string{"inquiry"}}), "inquiry", "", true},
-		{"frontend helper public page", RequireFrontendLogin(nil, "inquiry"), "inquiry", "", true},
-		{"backend helper config built-in public", RequireBackendLogin(nil), "config", "", true},
-		{"backend helper needs token", RequireBackendLogin(nil), "save", "", false},
+		{"public pgs pass", RequireLogin(nil, "inquiry"), "inquiry", "", true},
+		{"public pgs other key needs token", RequireLogin(nil, "inquiry"), "save", "", false},
+		{"backend config built-in public", RequireLogin(map[string]any{"auth": "backend"}), "config", "", true},
+		{"backend pgs public", RequireLogin(map[string]any{"auth": "backend"}, "payment-confirmed"), "payment-confirmed", "", true},
 	}
 	for _, tc := range cases {
 		if got := run(tc.h, tc.key, tc.token); got != tc.want {
