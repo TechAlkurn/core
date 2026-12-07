@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"runtime"
 	"strings"
 	"time"
 
@@ -98,15 +97,7 @@ func (srv *jwtService) GenerateToken(userId uint32) string {
 	if err != nil {
 		panic(err)
 	}
-	sourceName := "frontend"
-	if _, file, _, ok := runtime.Caller(1); ok {
-		if strings.Contains(file, "backend") {
-			sourceName = "backend"
-		}
-		if strings.Contains(file, "frontend") {
-			sourceName = "frontend"
-		}
-	}
+	sourceName := lib.CallerSource(2)
 	_ = activerecord.Exec("UPDATE `user` SET `auth_key` = ?, `refresh_token` = ? WHERE `id` = ?", authKey, refreshToken, userId)
 	claims := &jwtClaim{
 		userId,
@@ -127,16 +118,10 @@ func (srv *jwtService) GenerateToken(userId uint32) string {
 	return t
 }
 
-// tokenIssuer returns the iss claim for a token issued by source:
-// beapi.<DOMAIN_NAME> for "backend", feapi.<DOMAIN_NAME> otherwise. Without
-// DOMAIN_NAME it falls back to SITE_NAME, the issuer used before.
+// tokenIssuer returns lib.TokenIssuer(source), or SITE_NAME when that is empty.
 func tokenIssuer(source string) string {
-	domain := strings.TrimSpace(os.Getenv("DOMAIN_NAME"))
-	if domain == "" {
-		return os.Getenv("SITE_NAME")
+	if iss := lib.TokenIssuer(source); iss != "" {
+		return iss
 	}
-	if source == "backend" {
-		return "beapi." + domain
-	}
-	return "feapi." + domain
+	return os.Getenv("SITE_NAME")
 }

@@ -175,7 +175,11 @@ func candidateNames(prefix, key, method string) []string {
 //
 // With "required" set, only those keys are checked; without it, every key
 // is. Keys in "skip" are never checked. "auth" picks the check: "frontend"
-// (default, FrontendMiddleware) or "backend" (BackendMiddleware). "public"
+// (FrontendMiddleware) or "backend" (BackendMiddleware). Without "auth" it
+// follows the caller's file path, the same rule as the JWT issuer
+// (lib.CallerSource): a controller whose file path contains "backend" gets
+// BackendMiddleware, anything else FrontendMiddleware. The path is fixed
+// when routes are set up, so a request can't change it. "public"
 // is passed to that middleware as its pgs, so those keys work without a
 // token but still pick up the caller's identity when one is sent. The
 // lists may be []string, []any (as decoded from JSON) or a single string.
@@ -207,8 +211,12 @@ func candidateNames(prefix, key, method string) []string {
 */
 func RequireLogin(params map[string]any) gin.HandlerFunc {
 	public, _ := stringList(params, "public")
-	switch auth := lib.ToString(params["auth"]); auth {
-	case "", "frontend":
+	auth := lib.ToString(params["auth"])
+	if auth == "" {
+		auth = lib.CallerSource(2) // the file that called RequireLogin
+	}
+	switch auth {
+	case "frontend":
 		return RequireLoginWith(FrontendMiddleware(public...), params)
 	case "backend":
 		return RequireLoginWith(BackendMiddleware(public...), params)
@@ -230,9 +238,9 @@ func RequireBackendLogin(params map[string]any, pgs ...string) gin.HandlerFunc {
 }
 
 // RequireLoginWith applies the default limits to every request and runs
-// auth only for the ?key= values params selects (see RequireLogin); "auth" and "public" in params are ignored here. auth must
-// call c.Next() on success or abort, as FrontendMiddleware and
-// BackendMiddleware do.
+// auth only for the ?key= values params selects (see RequireLogin); "auth"
+// and "public" in params are ignored here. auth must call c.Next() on
+// success or abort, as FrontendMiddleware and BackendMiddleware do.
 func RequireLoginWith(auth gin.HandlerFunc, params map[string]any) gin.HandlerFunc {
 	if auth == nil {
 		panic("middleware.RequireLoginWith: auth is nil")

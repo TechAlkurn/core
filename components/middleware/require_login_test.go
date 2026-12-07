@@ -94,3 +94,7 @@ func TestRequireLoginAppliesDefaults(t *testing.T) {
 		t.Errorf("limiter slots after request = %d, want 0", n)
 	}
 }
+
+// frontendCaller calls RequireLogin from this file, whose path contains
+// neither "backend" nor "frontend".
+func frontendCaller() gin.HandlerFunc { return RequireLogin(nil) }

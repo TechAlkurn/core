@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -159,12 +160,14 @@ type jwtClaim struct {
 	jwt.RegisteredClaims
 }
 
+// JwtGenerate sets iss from DOMAIN_NAME (see TokenIssuer), falling back to
+// SITE_NAME.
 func JwtGenerate(userId uint32) string {
 	claims := &jwtClaim{
 		userId,
 		jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour * 24 * 365 * 5)),
-			Issuer:    os.Getenv("SITE_NAME"),
+			Issuer:    tokenIssuer(callerSource(2), os.Getenv("SITE_NAME")),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
 		},
 	}
@@ -177,6 +180,8 @@ func JwtGenerate(userId uint32) string {
 	return t
 }
 
+// GenerateJWT sets iss from DOMAIN_NAME (see TokenIssuer), falling back to
+// API_ENDPOINT; aud stays API_ENDPOINT.
 func GenerateJWT(userId uint32) (string, error) {
 	privateKey, err := secretKey()
 	if err != nil {
@@ -187,7 +192,7 @@ func GenerateJWT(userId uint32) (string, error) {
 	now := time.Now()
 	claimsParams := jwt.MapClaims{
 		"id":  userId,
-		"iss": sapi,
+		"iss": tokenIssuer(callerSource(2), sapi),
 		"aud": sapi,
 		"iat": now.Unix(),
 		"nbf": now.Unix(),
@@ -205,4 +210,50 @@ func FindHostName() string {
 		panic(err)
 	}
 	return name
+}
+
+// TokenIssuer returns the iss claim for a token issued by source: the
+// DOMAIN_BACKEND_API value for "backend", DOMAIN_FRONTEND_API otherwise
+// (e.g. https://beapi.example.com), used as-is. When that one is unset it
+// falls back to beapi.<DOMAIN_NAME> / feapi.<DOMAIN_NAME>, and without
+// either it returns "", so callers keep their previous issuer.
+func TokenIssuer(source string) string {
+	env, prefix := "DOMAIN_FRONTEND_API", "feapi."
+	if source == "backend" {
+		env, prefix = "DOMAIN_BACKEND_API", "beapi."
+	}
+	if iss := strings.TrimSpace(os.Getenv(env)); iss != "" {
+		return iss
+	}
+	if domain := strings.TrimSpace(os.Getenv("DOMAIN_NAME")); domain != "" {
+		return prefix + domain
+	}
+	return ""
+}
+
+func tokenIssuer(source, fallback string) string {
+	if iss := TokenIssuer(source); iss != "" {
+		return iss
+	}
+	return fallback
+}
+
+// CallerSource reports "backend" when the code skip frames up the stack
+// (1 = the caller of CallerSource) lives under a path containing "backend",
+// else "frontend".
+func CallerSource(skip int) string {
+	return callerSource(skip + 1)
+}
+
+func callerSource(skip int) string {
+	source := "frontend"
+	if _, file, _, ok := runtime.Caller(skip); ok {
+		if strings.Contains(file, "backend") {
+			source = "backend"
+		}
+		if strings.Contains(file, "frontend") {
+			source = "frontend"
+		}
+	}
+	return source
 }

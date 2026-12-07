@@ -63,7 +63,7 @@ The goroutine-bound store **does not cross `go func()`**, so use `reqctx.Go(fn)`
 
 ## Configuration
 
-All config comes from env vars, read at call time. Main ones: `SECRET_KEY`, `TOKEN_TTL`, `TOKEN_MAXAGE`, `ENCRYPTION_KEY`, `PASETO_KEY`, `SITE_NAME`, `DOMAIN_NAME` (JWT issuer `beapi.`/`feapi.<DOMAIN_NAME>`), `SITE_MODE`, `API_ENDPOINT`, `ROOT`, `DB_NAME`, `DB_URL`, `REDIS_ADDR`, `GRPC_HOST`, `GRPC_PORT`, `GRPC_TARGETS`, `GRPC_AUTH_TOKEN`, `GRPC_INTERNAL_KEY`, `GRPC_REFLECTION`, plus S3, Stripe, Mailjet and image-path vars in their own packages.
+All config comes from env vars, read at call time. Main ones: `SECRET_KEY`, `TOKEN_TTL`, `TOKEN_MAXAGE`, `ENCRYPTION_KEY`, `PASETO_KEY`, `SITE_NAME`, `DOMAIN_BACKEND_API`/`DOMAIN_FRONTEND_API` (JWT issuer, see `lib.TokenIssuer`; `DOMAIN_NAME` is the fallback), `SITE_MODE`, `API_ENDPOINT`, `ROOT`, `DB_NAME`, `DB_URL`, `REDIS_ADDR`, `GRPC_HOST`, `GRPC_PORT`, `GRPC_TARGETS`, `GRPC_AUTH_TOKEN`, `GRPC_INTERNAL_KEY`, `GRPC_REFLECTION`, plus S3, Stripe, Mailjet and image-path vars in their own packages.
 
 ## Logging
 
