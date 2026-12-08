@@ -14,6 +14,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/TechAlkurn/core/config"
 	coredb "github.com/TechAlkurn/core/db"
 	"github.com/TechAlkurn/core/db/hooks"
 	"github.com/TechAlkurn/core/lib"
@@ -81,7 +82,11 @@ var IsDebug = func() bool {
 		return isDebugAtomic.Load()
 	}
 	var mode string
-	coredb.Connection().Raw(" SELECT `value` FROM `core_config_value` WHERE `field_name` = ? ", "site_mode").Scan(&mode)
+	if err := coredb.Connection().Raw(" SELECT `value` FROM `core_config_value` WHERE `field_name` = ? ", "site_mode").Scan(&mode).Error; err != nil {
+		// Cached as non-debug either way: retrying here would add a failing
+		// query to every DB() call while the database is unreachable.
+		logWarn("IsDebug", err)
+	}
 	debug := strings.ToLower(mode) == SITE_MODE_STAGING
 	isDebugAtomic.Store(debug)
 	isDebugResolved.Store(true)
@@ -187,6 +192,22 @@ func (dt *DateTime) Scan(value any) error {
 		dt.Time = &v
 	case *time.Time:
 		dt.Time = v
+	case []byte, string:
+		s := fmt.Sprint(value)
+		if b, ok := value.([]byte); ok {
+			s = string(b)
+		}
+		if s == "" || strings.HasPrefix(s, "0000-00-00") {
+			dt.Time = nil
+			return nil
+		}
+		for _, layout := range []string{"2006-01-02 15:04:05.999999999", time.RFC3339Nano, "2006-01-02"} {
+			if t, err := time.Parse(layout, s); err == nil {
+				dt.Time = &t
+				return nil
+			}
+		}
+		return fmt.Errorf("DateTime.Scan: cannot parse %q", s)
 	default:
 		return fmt.Errorf("DateTime.Scan: unsupported type %T", value)
 	}
@@ -252,12 +273,29 @@ func DB(tx ...*gorm.DB) *gorm.DB {
 	return db
 }
 
-func Exec(sql string, args ...any) *gorm.DB {
-	return DB().Exec(sql, args...)
+// logWarn logs err under op when it is non-nil and returns it unchanged, so
+// callers can `return r, logWarn("Op", db.Error)`. Compare with `!= nil`, not
+// lib.NotEmpty: the reflection-based emptiness check treats a zero-valued
+// struct error as "empty" and would silently drop it.
+func logWarn(op string, err error) error {
+	if err != nil {
+		config.Log.Warningf("%s[Warning]: %v", op, err)
+	}
+	return err
 }
 
+func Exec(sql string, args ...any) *gorm.DB {
+	db := DB().Exec(sql, args...)
+	logWarn("Exec", db.Error)
+	return db
+}
+
+// Raw only prepares the statement: db.Error here catches build/session errors,
+// while the query's own error surfaces on the caller's Scan/Row/Find.
 func Raw(sql string, args ...any) *gorm.DB {
-	return DB().Raw(sql, args...)
+	db := DB().Raw(sql, args...)
+	logWarn("Raw", db.Error)
+	return db
 }
 
 func NewAR[T any]() *ActiveRecord[T] {
@@ -295,7 +333,8 @@ func Deref[T any](p *T) T {
 //	}
 func FindAllWhere[T any](where any, args ...any) ([]*T, error) {
 	var r []*T
-	return r, DB().Model(new(T)).Where(where, args...).Find(&r).Error
+	err := DB().Model(new(T)).Where(where, args...).Find(&r).Error
+	return r, logWarn("FindAllWhere", err)
 }
 
 // FindOneWhere is the singular counterpart to FindAllWhere. Returns nil when
@@ -342,7 +381,8 @@ func Preload(stmt *gorm.DB, names ...string) *gorm.DB {
 //	}
 func FindAllJoin[T any](join string, where any, args ...any) ([]*T, error) {
 	var r []*T
-	return r, DB().Model(new(T)).Joins(join).Where(where, args...).Find(&r).Error
+	err := DB().Model(new(T)).Joins(join).Where(where, args...).Find(&r).Error
+	return r, logWarn("FindAllJoin", err)
 }
 
 func (ar *ActiveRecord[T]) StructName() string {
@@ -443,6 +483,7 @@ func (ar *ActiveRecord[T]) GetModel() string {
 func (ar *ActiveRecord[T]) IsExist(query any, args ...any) bool {
 	var count int64
 	if err := ar.buildQuery(query, args...).Count(&count).Error; err != nil {
+		logWarn("IsExist", err)
 		return false
 	}
 	return count > 0
@@ -482,7 +523,6 @@ func (ar *ActiveRecord[T]) FindOne(query any, args ...any) (*T, error) {
 
 func (ar *ActiveRecord[T]) FindAll(query any, args ...any) ([]*T, error) {
 	var models []*T
-
 	if err := DB().Where(query, args...).Find(&models).Error; err != nil {
 		return nil, err
 	}
@@ -515,12 +555,21 @@ func (ar *ActiveRecord[T]) SlugifyDB(model *T, field, title string) (string, err
 	tbl := ar.TableName()
 
 	// Optional PK exclusion so an UPDATE can keep its own slug.
+	// Composite keys need NOT (a = ? AND b = ?): `a != ? AND b != ?` would
+	// also exclude every other row sharing just one of the key values.
+	if strings.ContainsRune(field, '`') {
+		return "", fmt.Errorf("slugify: invalid field name %q", field)
+	}
 	pkVals := ar.primaryKeyValue(model)
 	var pkClause strings.Builder
 	pkArgs := make([]any, 0, len(pkVals))
-	for col, val := range pkVals {
-		pkClause.WriteString(fmt.Sprintf(" AND `%s` != ?", col))
-		pkArgs = append(pkArgs, val)
+	if len(pkVals) > 0 {
+		conds := make([]string, 0, len(pkVals))
+		for col, val := range pkVals {
+			conds = append(conds, fmt.Sprintf("`%s` = ?", col))
+			pkArgs = append(pkArgs, val)
+		}
+		pkClause.WriteString(" AND NOT (" + strings.Join(conds, " AND ") + ")")
 	}
 
 	// 1. Is the base slug free?
@@ -580,13 +629,16 @@ func (ar *ActiveRecord[T]) DataQuery(c QueryReader, exclude ...string) *gorm.DB 
 	var model T
 	fields := ar.fieldTypes(model)
 	tbl := ar.TableName()
-	stmt := DB().Model(model)
+	stmt := DB().Model(&model)
 	for name, fieldType := range fields {
 		value := c.Query(name)
 		if value == "" || lib.InArray(name, exclude) {
 			continue
 		}
-		if fieldType == reflect.TypeFor[string]() {
+		if fieldType.Kind() == reflect.Pointer {
+			fieldType = fieldType.Elem()
+		}
+		if fieldType.Kind() == reflect.String {
 			stmt = stmt.Where(fmt.Sprintf("`%s`.`%s` LIKE ?", tbl, name), "%"+value+"%")
 			continue
 		}
@@ -606,7 +658,10 @@ func (ar *ActiveRecord[T]) ToArray() map[string]any {
 }
 
 func (ar *ActiveRecord[T]) Find() *gorm.DB {
-	return DB().Table(ar.TableName())
+	// Table() runs nothing; this only catches an already-errored session.
+	db := DB().Table(ar.TableName())
+	logWarn("Find", db.Error)
+	return db
 }
 
 func (ar *ActiveRecord[T]) Slugify(field string, title string) (slugName string, err error) {
@@ -627,7 +682,7 @@ func (ar *ActiveRecord[T]) DeleteAll(query any, args ...any) error {
 // Two variadic parameters aren't allowed in Go, so tx has to lead
 // instead of trailing the way SaveDB/Create do it.
 func (ar *ActiveRecord[T]) DeleteAllTx(tx *gorm.DB, query any, args ...any) error {
-	return DB(tx).Where(query, args...).Delete(new(T)).Error
+	return logWarn("DeleteAll", DB(tx).Where(query, args...).Delete(new(T)).Error)
 }
 
 // IsNewRecord returns true when the model has no populated primary key fields.
@@ -642,7 +697,9 @@ func (ar *ActiveRecord[T]) Create(attributes any, tx ...*gorm.DB) (*T, error) {
 		return nil, errors.New("create: attributes must be map[string]any")
 	}
 	var model T
-	lib.ToLoad(fields, &model)
+	if err := lib.ToLoad(fields, &model); err != nil {
+		return nil, fmt.Errorf("Create[%s]: %w", ar.GetModel(), err)
+	}
 	if fn, ok := hooks.SaveHooks[reflect.TypeFor[T]()]; ok {
 		fn(&model)
 	}
@@ -682,11 +739,14 @@ func (ar *ActiveRecord[T]) SaveDB(model *T, fields any, tx ...*gorm.DB) (*T, err
 			return nil, fmt.Errorf("SaveDB: %w", err)
 		}
 	}
+	if model == nil {
+		model = new(T)
+	}
 	attributes := ar.sanitizeAttributes(fields)
 	isNew := ar.IsNewRecord(model)
 	if len(attributes) > 0 {
-		if err := lib.ToLoad(attributes, &model); err != nil {
-			return nil, err
+		if err := lib.ToLoad(attributes, model); err != nil {
+			return nil, fmt.Errorf("SaveDB[%s]: %w", ar.GetModel(), err)
 		}
 	}
 	//	coredb.Log().Printf("attributes: %v\n", attributes)
@@ -739,12 +799,11 @@ func logLockWaitDiagnostics(err error) {
 		return
 	}
 	var typ, name, status string
-	if row := coredb.Connection().Raw("SHOW ENGINE INNODB STATUS").Row(); row != nil {
-		if scanErr := row.Scan(&typ, &name, &status); scanErr == nil {
-			coredb.Log().Printf("lock wait timeout diagnostics:\n%s", status)
-			return
-		}
+	if scanErr := coredb.Connection().Raw("SHOW ENGINE INNODB STATUS").Row().Scan(&typ, &name, &status); scanErr != nil {
+		coredb.Log().Printf("lock wait timeout diagnostics unavailable: %v", scanErr)
+		return
 	}
+	coredb.Log().Printf("lock wait timeout diagnostics:\n%s", status)
 }
 
 func (ar *ActiveRecord[T]) insert(model *T, tx *gorm.DB) (*T, error) {
@@ -843,7 +902,11 @@ func (ar *ActiveRecord[T]) primaryKey(model any) map[string]string {
 	if len(schema) == 0 {
 		return nil
 	}
-	rv := reflect.ValueOf(model).Elem()
+	rv := reflect.ValueOf(model)
+	if rv.Kind() != reflect.Pointer || rv.IsNil() {
+		return nil
+	}
+	rv = rv.Elem()
 	primaryKeys := make(map[string]string, len(schema))
 	for dbName, fieldName := range schema {
 		if rv.FieldByName(fieldName).IsZero() {
@@ -891,7 +954,7 @@ func (ar *ActiveRecord[T]) fieldValues(m any) map[string]any {
 	out := make(map[string]any, t.NumField())
 	for i := range t.NumField() {
 		field := t.Field(i)
-		if field.Anonymous {
+		if field.Anonymous || !field.IsExported() {
 			continue
 		}
 		tag, ok := field.Tag.Lookup("json")
@@ -941,19 +1004,17 @@ func (ar *ActiveRecord[T]) dirtyAttributes(fields map[string]any) map[string]any
 func (ar *ActiveRecord[T]) buildQuery(query any, args ...any) *gorm.DB {
 	stmt := DB().Model(new(T))
 	switch v := query.(type) {
-	case string:
-		if len(args) > 0 {
-			stmt = stmt.Where(v, args...)
-		} else {
-			stmt = stmt.Where(v)
-		}
-	case map[string]any:
-		stmt = stmt.Where(v)
 	case nil:
-	default:
-		return DB().Model(new(T))
+		return stmt
+	case string:
+		if v == "" {
+			return stmt
+		}
 	}
-	return stmt
+	// Any other condition GORM accepts (string, map, struct, clause.Expr…).
+	// The old default branch dropped the filter entirely, so an unsupported
+	// type made Count return the whole table and IsExist return true.
+	return stmt.Where(query, args...)
 }
 
 // buildFieldSchema parses t's struct fields once and returns a
@@ -994,6 +1055,9 @@ func getField(model any, name string) any {
 	if !fv.IsValid() {
 		return nil
 	}
+	if !fv.CanInterface() {
+		return nil
+	}
 	if fv.Kind() == reflect.Pointer {
 		if fv.IsNil() {
 			return nil
@@ -1022,12 +1086,9 @@ func setField(model any, name string, value any) error {
 			return nil
 		}
 		elemType := ft.Elem()
-		rv := reflect.ValueOf(value)
-		if !rv.Type().AssignableTo(elemType) {
-			if !rv.Type().ConvertibleTo(elemType) {
-				return fmt.Errorf("activerecord.Set: cannot convert %T to %s", value, elemType)
-			}
-			rv = rv.Convert(elemType)
+		rv, err := convertValue(value, elemType)
+		if err != nil {
+			return err
 		}
 		ptr := reflect.New(elemType)
 		ptr.Elem().Set(rv)
@@ -1038,15 +1099,33 @@ func setField(model any, name string, value any) error {
 		fv.Set(reflect.Zero(ft))
 		return nil
 	}
-	rv := reflect.ValueOf(value)
-	if !rv.Type().AssignableTo(ft) {
-		if !rv.Type().ConvertibleTo(ft) {
-			return fmt.Errorf("activerecord.Set: cannot convert %T to %s", value, ft)
-		}
-		rv = rv.Convert(ft)
+	rv, err := convertValue(value, ft)
+	if err != nil {
+		return err
 	}
 	fv.Set(rv)
 	return nil
+}
+
+// convertValue makes value assignable to t. It refuses integer → string,
+// which reflect would turn into the rune with that code point (65 → "A"), and
+// recovers the panic Convert raises for convertible-but-invalid cases (e.g. a
+// slice shorter than the target array).
+func convertValue(value any, t reflect.Type) (rv reflect.Value, err error) {
+	rv = reflect.ValueOf(value)
+	if rv.Type().AssignableTo(t) {
+		return rv, nil
+	}
+	isInt := func(k reflect.Kind) bool { return k >= reflect.Int && k <= reflect.Uintptr }
+	if !rv.Type().ConvertibleTo(t) || (t.Kind() == reflect.String && isInt(rv.Kind())) {
+		return reflect.Value{}, fmt.Errorf("activerecord.Set: cannot convert %T to %s", value, t)
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("activerecord.Set: cannot convert %T to %s: %v", value, t, r)
+		}
+	}()
+	return rv.Convert(t), nil
 }
 
 // lookupField resolves name to a settable reflect.Value on model. It matches
@@ -1063,13 +1142,18 @@ func lookupField(model any, name string) reflect.Value {
 	if v.Kind() != reflect.Struct {
 		return reflect.Value{}
 	}
-	if fv := v.FieldByName(name); fv.IsValid() {
-		return fv
+	// FieldByName panics when the field is promoted through a nil embedded
+	// pointer; FieldByIndexErr reports that instead.
+	if sf, ok := v.Type().FieldByName(name); ok && sf.IsExported() {
+		if fv, err := v.FieldByIndexErr(sf.Index); err == nil {
+			return fv
+		}
+		return reflect.Value{}
 	}
 	t := v.Type()
 	for i := range t.NumField() {
 		field := t.Field(i)
-		if field.Anonymous {
+		if field.Anonymous || !field.IsExported() {
 			continue
 		}
 		tag, ok := field.Tag.Lookup("json")
