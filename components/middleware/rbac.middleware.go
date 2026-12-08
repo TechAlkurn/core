@@ -205,11 +205,12 @@ func candidateNames(prefix, key, method string) []string {
 // RequireLogin replaces FrontendMiddleware / BackendMiddleware and
 // register.HandlerFuncs on a group; don't install those too, or the token is
 // verified twice.
+
 func RequireLogin(params map[string]any, pgs ...string) gin.HandlerFunc {
 	public, _ := stringList(params, "public")
 	public = append(append([]string{}, public...), pgs...)
 	auth := lib.ToString(params["auth"])
-	if auth == "" {
+	if lib.IsEmpty(auth) {
 		auth = lib.CallerSource(2) // the file that called RequireLogin
 	}
 	var check gin.HandlerFunc
