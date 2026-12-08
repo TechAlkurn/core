@@ -673,7 +673,10 @@ func (ar *ActiveRecord[T]) DataQuery(c QueryReader, exclude ...string) *gorm.DB 
 			fieldType = fieldType.Elem()
 		}
 		if fieldType.Kind() == reflect.String {
-			stmt = stmt.Where(fmt.Sprintf("`%s`.`%s` LIKE ?", tbl, name), "%"+value+"%")
+			// Escape %, _ and \ so they match literally: a search for "50%"
+			// must not turn into a wildcard. Relies on MySQL's default `\`
+			// LIKE escape, as SlugifyDB does.
+			stmt = stmt.Where(fmt.Sprintf("`%s`.`%s` LIKE ?", tbl, name), "%"+escapeLikePattern(value)+"%")
 			continue
 		}
 		// Non-string columns accept a comma-separated value (e.g. "status=2,3")
