@@ -499,12 +499,20 @@ func (ar *ActiveRecord[T]) Count(query any, args ...any) (int64, error) {
 }
 
 // Sum field
+//
+// field must be a column name, optionally table-qualified ("amount",
+// "orders.amount", "`orders`.`amount`"); it is backtick-quoted before going
+// into the SQL. Expressions such as "price*qty" are rejected — use Raw for
+// those.
 func (ar *ActiveRecord[T]) Sum(field string, query any, args ...any) (float64, error) {
+	col, err := quoteColumn(field)
+	if err != nil {
+		return 0, fmt.Errorf("Sum[%s]: %w", ar.GetModel(), err)
+	}
 	var num sql.NullFloat64
-	sel := fmt.Sprintf("SUM(%s) AS num", field)
-	qb := ar.buildQuery(query, args...).Select(sel)
+	qb := ar.buildQuery(query, args...).Select("SUM(" + col + ") AS num")
 	if err := qb.Scan(&num).Error; err != nil {
-		return 0, err
+		return 0, logWarn("Sum", err)
 	}
 	if num.Valid {
 		return num.Float64, nil
@@ -607,6 +615,32 @@ func (ar *ActiveRecord[T]) SlugifyDB(model *T, field, title string) (string, err
 
 func (ar *ActiveRecord[T]) IsValidField(d1, d2 any) bool {
 	return lib.ToString(d1) == lib.ToString(d2)
+}
+
+// quoteColumn validates a column reference of the form `col` or `table.col`
+// (each part optionally backtick-quoted) and returns it backtick-quoted.
+// Parts may contain only letters, digits, `_` and `$`, so nothing else can
+// reach the SQL text.
+func quoteColumn(field string) (string, error) {
+	parts := strings.Split(strings.TrimSpace(field), ".")
+	if len(parts) > 2 {
+		return "", fmt.Errorf("invalid column %q", field)
+	}
+	for i, p := range parts {
+		if len(p) >= 2 && p[0] == '`' && p[len(p)-1] == '`' {
+			p = p[1 : len(p)-1]
+		}
+		if p == "" {
+			return "", fmt.Errorf("invalid column %q", field)
+		}
+		for _, r := range p {
+			if !(r == '_' || r == '$' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') {
+				return "", fmt.Errorf("invalid column %q", field)
+			}
+		}
+		parts[i] = "`" + p + "`"
+	}
+	return strings.Join(parts, "."), nil
 }
 
 // escapeLikePattern escapes the LIKE metacharacters (`_`, `%`, `\`) so a
