@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TechAlkurn/core/config"
 	"github.com/TechAlkurn/core/cons"
 
 	"github.com/TechAlkurn/core/db/activerecord"
@@ -80,38 +81,53 @@ type jwtClaim struct {
 }
 
 func (srv *jwtService) RefreshToken(userId uint32) (any, error) {
-	refreshToken := jwt.New(jwt.SigningMethodHS256)
-	rtClaims := refreshToken.Claims.(jwt.MapClaims)
-	rtClaims["sub"] = 1
-	rtClaims["exp"] = time.Now().Add(time.Hour * 24).Unix()
-	rt, err := refreshToken.SignedString([]byte(os.Getenv("SECRET_KEY")))
-	if err != nil {
-		return nil, err
+	if srv.privateKey == "" {
+		return nil, errors.New("SECRET_KEY is not set")
 	}
-	return rt, nil
+	rtClaims := jwt.MapClaims{
+		"sub": fmt.Sprint(userId),
+		"exp": time.Now().Add(24 * time.Hour).Unix(),
+	}
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, rtClaims).SignedString([]byte(srv.privateKey))
+}
+
+// defaultTokenLifetime is used when the jwt_token_expires_at setting is empty.
+const defaultTokenLifetime = 5 * 365 * 24 * time.Hour
+
+// tokenLifetime reads the jwt_token_expires_at setting, in seconds
+// (as TOKEN_TTL is), and falls back to defaultTokenLifetime when it is 0.
+func tokenLifetime() time.Duration {
+	if secs := config.GetUint32("jwt_token_expires_at"); secs > 0 {
+		return time.Duration(secs) * time.Second
+	}
+	return defaultTokenLifetime
 }
 
 func (srv *jwtService) GenerateToken(userId uint32) string {
+	if srv.privateKey == "" {
+		panic(errors.New("SECRET_KEY is not set"))
+	}
 	authKey := lib.GenerateRandomKey(32)
 	refreshToken, err := srv.RefreshToken(userId)
 	if err != nil {
 		panic(err)
 	}
 	sourceName := lib.CallerSource(2)
-	_ = activerecord.Exec("UPDATE `user` SET `auth_key` = ?, `refresh_token` = ? WHERE `id` = ?", authKey, refreshToken, userId)
+	if db := activerecord.Exec("UPDATE `user` SET `auth_key` = ?, `refresh_token` = ? WHERE `id` = ?", authKey, refreshToken, userId); db.Error != nil {
+		panic(db.Error)
+	}
+	now := time.Now()
 	claims := &jwtClaim{
-		userId,
-		authKey,
-		sourceName,
-		jwt.RegisteredClaims{
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour * 24 * 365 * 5)),
+		LoggedId: userId,
+		AuthKey:  authKey,
+		Source:   sourceName,
+		RegisteredClaims: jwt.RegisteredClaims{
+			ExpiresAt: jwt.NewNumericDate(now.Add(tokenLifetime())),
 			Issuer:    tokenIssuer(sourceName),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
+			IssuedAt:  jwt.NewNumericDate(now),
 		},
 	}
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	// encoded the web token
-	t, err := token.SignedString([]byte(os.Getenv("SECRET_KEY")))
+	t, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(srv.privateKey))
 	if err != nil {
 		panic(err)
 	}
