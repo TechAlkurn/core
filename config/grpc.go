@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"strconv"
 	"sync"
 	"time"
 
@@ -15,6 +16,20 @@ var (
 	grpcOnce sync.Once
 	GRPC     *grpc.ClientConn
 )
+
+// defaultGrpcMaxMsgSize replaces gRPC's 4 MiB receive limit, which large
+// responses (e.g. CMS pages with rich content) exceed.
+const defaultGrpcMaxMsgSize = 64 << 20
+
+// GrpcMaxMsgSize returns the max gRPC message size in bytes, from
+// GRPC_MAX_MSG_SIZE_MB when set to a positive integer, else 64 MiB.
+// Use it for both the client call options and the server options.
+func GrpcMaxMsgSize() int {
+	if v, err := strconv.Atoi(os.Getenv("GRPC_MAX_MSG_SIZE_MB")); err == nil && v > 0 {
+		return v << 20
+	}
+	return defaultGrpcMaxMsgSize
+}
 
 func InitGrpcClient() {
 	grpcOnce.Do(func() {
@@ -32,6 +47,10 @@ func InitGrpcClient() {
 			grpc.WithTransportCredentials(insecure.NewCredentials()),
 			grpc.WithUnaryInterceptor(GrpcAuthClientUnary),
 			grpc.WithStreamInterceptor(GrpcAuthClientStream),
+			grpc.WithDefaultCallOptions(
+				grpc.MaxCallRecvMsgSize(GrpcMaxMsgSize()),
+				grpc.MaxCallSendMsgSize(GrpcMaxMsgSize()),
+			),
 			grpc.WithDefaultServiceConfig(`{"loadBalancingConfig": [{"round_robin":{}}]}`),
 			grpc.WithConnectParams(grpc.ConnectParams{
 				MinConnectTimeout: 15 * time.Second,
