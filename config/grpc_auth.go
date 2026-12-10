@@ -8,11 +8,13 @@ import (
 	"encoding/hex"
 	"os"
 	"strconv"
+	"time"
 
 	"github.com/TechAlkurn/core/reqctx"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
@@ -141,4 +143,26 @@ func GrpcReflectionEnabled() bool {
 	// tests — and the DB key is lowercase `site_mode` anyway.
 	mode := os.Getenv("SITE_MODE")
 	return mode == "local" || mode == "development"
+}
+
+// GrpcServerOptions are the shared server tuning options (flow control,
+// message size, keepalive). Interceptors are added by
+// register.GrpcAction.NewServer, which needs the host's message types and
+// lives in register to avoid an import cycle (register imports config).
+func GrpcServerOptions() []grpc.ServerOption {
+	return []grpc.ServerOption{
+		grpc.NumStreamWorkers(10),
+		grpc.InitialWindowSize(1 << 21),
+		grpc.InitialConnWindowSize(1 << 21),
+		grpc.MaxConcurrentStreams(100),
+		grpc.MaxRecvMsgSize(GrpcMaxMsgSize()),
+		grpc.MaxSendMsgSize(GrpcMaxMsgSize()),
+		grpc.KeepaliveParams(keepalive.ServerParameters{
+			MaxConnectionIdle:     15 * time.Minute,
+			MaxConnectionAge:      30 * time.Minute,
+			MaxConnectionAgeGrace: 5 * time.Minute,
+			Time:                  2 * time.Hour,
+			Timeout:               20 * time.Second,
+		}),
+	}
 }

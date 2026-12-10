@@ -435,6 +435,19 @@ func (r *GrpcAction[Req, Res]) RecoveryInterceptor(ctx context.Context, req any,
 	return handler(ctx, req)
 }
 
+// NewServer builds the gRPC server with the shared options and the interceptor
+// chain in the required order: auth first (so forwarded identity headers can be
+// trusted), then identity binding / panic recovery. Extra opts are appended.
+//
+//	srv := register.NewGrpcAction[*gen.Request, *gen.Response]().NewServer()
+func (r *GrpcAction[Req, Res]) NewServer(opts ...grpc.ServerOption) *grpc.Server {
+	base := append(config.GrpcServerOptions(),
+		grpc.ChainUnaryInterceptor(config.GrpcAuthServerUnary, r.RecoveryInterceptor),
+		grpc.ChainStreamInterceptor(config.GrpcAuthServerStream, r.StreamContextInterceptor),
+	)
+	return grpc.NewServer(append(base, opts...)...)
+}
+
 // StreamContextInterceptor binds the caller's identity for streaming RPCs
 // (e.g. Upload), the counterpart of RecoveryInterceptor's binding.
 func (r *GrpcAction[Req, Res]) StreamContextInterceptor(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
