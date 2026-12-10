@@ -4,7 +4,37 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
+	"time"
+
+	"github.com/gin-gonic/gin"
 )
+
+const (
+	readHeaderTimeout = 10 * time.Second // slowloris guard
+	readTimeout       = 5 * time.Minute  // whole request incl. body (uploads)
+	writeTimeout      = 6 * time.Minute  // default when no handler budget is given
+	idleTimeout       = 5 * time.Minute  // keep-alive
+	writeGrace        = 10 * time.Second // room for a timeout middleware to write its error
+)
+
+// HttpServer builds the REST server with timeouts set. d is the per-request
+// handler budget (e.g. the timeout middleware's); WriteTimeout is d plus a
+// grace period, so the middleware's own timeout response can still be written
+// instead of the connection being cut. d <= 0 uses the writeTimeout default.
+func HttpServer(port string, r *gin.Engine, d time.Duration) *http.Server {
+	wt := writeTimeout
+	if d > 0 {
+		wt = d + writeGrace
+	}
+	return &http.Server{
+		Addr:              ":" + port,
+		Handler:           r,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      wt,
+		IdleTimeout:       idleTimeout,
+	}
+}
 
 type serverList struct {
 	Ports []string

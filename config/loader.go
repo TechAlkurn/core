@@ -109,10 +109,7 @@ func (lb *loader) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func RunServer(ctx context.Context, r *gin.Engine, port string) error {
-	server := &http.Server{
-		Addr:    ":" + port,
-		Handler: r,
-	}
+	server := HttpServer(port, r, 0)
 	Log.Debugf("Starting Load Balancer Server on port %s", port)
 	return server.ListenAndServe()
 }
