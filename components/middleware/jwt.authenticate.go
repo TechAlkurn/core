@@ -1,7 +1,6 @@
 package middleware
 
 import (
-	"bytes"
 	"errors"
 	"net/http"
 	"strings"
@@ -153,37 +152,26 @@ func FrontendMiddleware(pgs ...string) gin.HandlerFunc {
 	}
 }
 
+// LogIsEmptyResponse warns when a 200 response has no body. It reads the byte
+// count gin already keeps (c.Writer.Size(), -1 when nothing was written)
+// instead of copying every response body into a buffer.
 func LogIsEmptyResponse() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		bw := &bodyWriter{body: &bytes.Buffer{}, ResponseWriter: c.Writer}
-		c.Writer = bw
 		c.Next()
-		if bw.body.Len() == 0 && c.Writer.Status() == http.StatusOK {
+		if c.Writer.Size() <= 0 && c.Writer.Status() == http.StatusOK {
 			config.Log.Warnf("IsEmpty response for %s", c.Request.URL.String())
 		}
 	}
 }
 
+// ResponseLogger warns when a 200 response has no body; see LogIsEmptyResponse.
 func ResponseLogger() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		writer := &bodyWriter{body: &bytes.Buffer{}, ResponseWriter: c.Writer}
-		c.Writer = writer
 		c.Next()
-
-		if c.Writer.Status() == http.StatusOK && writer.body.Len() == 0 {
+		if c.Writer.Status() == http.StatusOK && c.Writer.Size() <= 0 {
 			config.Log.Warnf("Blank response for path: %s", c.Request.URL.Path)
 		}
 	}
-}
-
-type bodyWriter struct {
-	gin.ResponseWriter
-	body *bytes.Buffer
-}
-
-func (w *bodyWriter) Write(b []byte) (int, error) {
-	w.body.Write(b)
-	return w.ResponseWriter.Write(b)
 }
 
 func IsActiveUser(userID uint32) bool {
