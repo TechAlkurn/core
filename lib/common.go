@@ -1,6 +1,7 @@
 package lib
 
 import (
+	"fmt"
 	"os"
 	"reflect"
 	"strings"
@@ -123,4 +124,27 @@ func Wrap[T any](fn func() (T, error)) func() (any, error) {
 	return func() (any, error) {
 		return fn()
 	}
+}
+
+// jsonTagsCondition builds "JSON_SEARCH(col,'one',?) IS NOT NULL OR ..." for
+// each space-separated tag, with the tags as bound args.
+func JsonTagsCondition(column, tags string) (string, []any) {
+	conds := []string{}
+	args := []any{}
+	for _, tag := range strings.Fields(tags) {
+		conds = append(conds, fmt.Sprintf("JSON_SEARCH(%s, 'one', ?) IS NOT NULL", column))
+		args = append(args, tag)
+	}
+	return strings.Join(conds, " OR "), args
+}
+
+// csvValues splits a comma-separated query value, dropping empty entries.
+func CsvValues(v string) []string {
+	out := []string{}
+	for _, s := range strings.Split(v, ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }
