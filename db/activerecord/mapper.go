@@ -82,6 +82,11 @@ func (m Mapper) ToUint32(key string) uint32 {
 	return lib.ToUint32(m.Get(key))
 }
 
+// ToUint64 returns key as a uint32 — the type of most ids in this codebase.
+func (m Mapper) ToUint64(key string) uint64 {
+	return lib.ToUint64(m.Get(key))
+}
+
 // ToMap returns key as a nested object, or nil when it is missing or not an
 // object. An empty object `{}` is returned as-is (non-nil).
 func (m Mapper) ToMap(key string) map[string]any {
