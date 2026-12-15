@@ -1,4 +1,4 @@
-package rpc
+package reqctx
 
 import (
 	"bytes"
@@ -10,9 +10,12 @@ import (
 	"strings"
 
 	"github.com/TechAlkurn/core/action"
-	"github.com/TechAlkurn/core/config"
+	"github.com/sirupsen/logrus"
+
 	"github.com/gin-gonic/gin"
 )
+
+var Log = logrus.New()
 
 // CheckBody vets a write request's JSON body before GrpcAction.Request reads
 // it, and restores the body so Request still can. GrpcAction.Request drops
@@ -21,13 +24,15 @@ import (
 //
 //   - Malformed JSON, or JSON that is not an object: responds 400 with the
 //     parse error and returns false; the caller must return.
+//
 //   - Valid JSON without a {"form": {...}} object: logs a warning and
 //     returns true (some actions legitimately send no form).
+//
 //   - Empty bodies, GET/DELETE and multipart requests: returns true.
 //
-//	if !rpc.CheckBody(c) {
-//		return
-//	}
+//     if !rpc.CheckBody(c) {
+//     return
+//     }
 func CheckBody(c *gin.Context) bool {
 	err := bodyError(c)
 	if err == nil {
@@ -38,7 +43,7 @@ func CheckBody(c *gin.Context) bool {
 		action.NewResponse(c).Abort(err)
 		return false
 	}
-	config.Log.Warnf("request body did not bind: %s %s: %v", c.Request.Method, c.Request.URL.Path, err)
+	Log.Warnf("request body did not bind: %s %s: %v", c.Request.Method, c.Request.URL.Path, err)
 	return true
 }
 
