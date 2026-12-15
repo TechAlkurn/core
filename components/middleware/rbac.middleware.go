@@ -259,3 +259,18 @@ func stringList(params map[string]any, name string) (list []string, ok bool) {
 		panic("middleware.RequireLogin: params[\"" + name + "\"] must be []string")
 	}
 }
+
+func LoginToWrite() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		switch c.Request.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+			c.Next()
+			return
+		}
+		if id, _ := reqctx.From(c.Request.Context()); id.UserID == 0 {
+			action.NewResponse(c).Abort(errors.New(cons.AuthorizationNotValid))
+			return
+		}
+		c.Next()
+	}
+}
