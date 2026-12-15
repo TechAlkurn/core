@@ -112,7 +112,7 @@ func (frm *BaseForm[T]) ToFloat64(key string) float64    { return frm.Mapper.ToF
 func (frm *BaseForm[T]) ToInt(key string) int            { return frm.Mapper.ToInt(key) }
 func (frm *BaseForm[T]) ToUint(key string) uint          { return frm.Mapper.ToUint(key) }
 func (frm *BaseForm[T]) ToUint32(key string) uint32      { return frm.Mapper.ToUint32(key) }
-func (frm *BaseForm[T]) ToUint64(key string) uint32      { return frm.Mapper.ToUint64(key) }
+func (frm *BaseForm[T]) ToUint64(key string) uint64      { return frm.Mapper.ToUint64(key) }
 func (frm *BaseForm[T]) ToMap(key string) map[string]any { return frm.Mapper.ToMap(key) }
 func (frm *BaseForm[T]) ToSlice(key string) []any        { return frm.Mapper.ToSlice(key) }
 func (frm *BaseForm[T]) ToList(key string) []string      { return frm.Mapper.ToList(key) }
