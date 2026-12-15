@@ -183,6 +183,7 @@ func candidateNames(prefix, key, method string) []string {
 //	gr.Use(middleware.RequireLogin(map[string]any{"skip": []string{"list"}}))
 //	gr.Use(middleware.RequireLogin(map[string]any{"required": []string{"save", "delete"}}))
 //	gr.Use(middleware.RequireLogin(map[string]any{"auth": "backend"}, "inquiry"))
+//	gr.Use(middleware.RequireLogin(map[string]any{"login_to_write": true}, "search", "view")) // public keys are read-only for guests
 //
 // params keys:
 /*
@@ -201,6 +202,11 @@ func candidateNames(prefix, key, method string) []string {
 // "skip" bypasses auth entirely (no identity even with a token); "public"
 // runs auth but allows a missing token. The lists may be []string, []any (as
 // decoded from JSON) or a single string.
+//
+// "login_to_write": true also requires a login for every request that isn't
+// GET, HEAD or OPTIONS, public and non-required keys included; only "skip"
+// keys are exempt. It replaces a separate LoginToWrite on the group. Leave it
+// off when guests must POST to a public key (inquiry forms, webhooks).
 //
 // RequireLogin replaces FrontendMiddleware / BackendMiddleware and
 // register.HandlerFuncs on a group; don't install those too, or the token is
@@ -224,11 +230,24 @@ func RequireLogin(params map[string]any, pgs ...string) gin.HandlerFunc {
 	}
 	required, hasRequired := stringList(params, "required")
 	skip, _ := stringList(params, "skip")
+	loginToWrite := false
+	if v, ok := params["login_to_write"]; ok {
+		if loginToWrite, ok = v.(bool); !ok {
+			panic("middleware.RequireLogin: params[\"login_to_write\"] must be a bool")
+		}
+	}
 	return func(c *gin.Context) {
 		withDefaults(c, func() {
 			key := c.Query("key")
-			if slices.Contains(skip, key) || (hasRequired && !slices.Contains(required, key)) {
+			write := loginToWrite && !isRead(c.Request.Method)
+			if slices.Contains(skip, key) || (hasRequired && !write && !slices.Contains(required, key)) {
 				c.Next()
+				return
+			}
+			// check lets a public key through without a token, so stop a
+			// guest write here; with a token, check verifies it.
+			if write && c.GetHeader("Authorization") == "" {
+				action.NewResponse(c).Abort(errors.New(cons.AuthorizationNotValid))
 				return
 			}
 			check(c) // aborts without a valid token, otherwise calls c.Next()
@@ -260,16 +279,21 @@ func stringList(params map[string]any, name string) (list []string, ok bool) {
 	}
 }
 
+// isRead reports whether method only reads.
+func isRead(method string) bool {
+	return method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions
+}
+
+// LoginToWrite rejects guests on every request that isn't GET, HEAD or
+// OPTIONS. Install it after an auth middleware. With RequireLogin, set
+// params["login_to_write"] instead.
 func LoginToWrite() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		switch c.Request.Method {
-		case http.MethodGet, http.MethodHead, http.MethodOptions:
-			c.Next()
-			return
-		}
-		if id, _ := reqctx.From(c.Request.Context()); id.UserID == 0 {
-			action.NewResponse(c).Abort(errors.New(cons.AuthorizationNotValid))
-			return
+		if !isRead(c.Request.Method) {
+			if id, _ := reqctx.From(c.Request.Context()); id.UserID == 0 {
+				action.NewResponse(c).Abort(errors.New(cons.AuthorizationNotValid))
+				return
+			}
 		}
 		c.Next()
 	}

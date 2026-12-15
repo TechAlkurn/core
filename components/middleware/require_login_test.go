@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -49,6 +50,58 @@ func TestRequireLogin(t *testing.T) {
 	}
 	for _, tc := range cases {
 		if got := run(tc.h, tc.key, tc.token); got != tc.want {
+			t.Errorf("%s: passed=%v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestRequireLoginToWrite(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	orig := verifyToken
+	verifyToken = func(token string) (reqctx.Identity, error) {
+		if token != "tok" {
+			return reqctx.Identity{}, errors.New("bad token")
+		}
+		return reqctx.Identity{UserID: 7}, nil
+	}
+	origGet := config.GetString
+	config.GetString = func(string) string { return "" }
+	defer func() { verifyToken = orig; config.GetString = origGet }()
+
+	on := RequireLogin(map[string]any{"login_to_write": true}, "view")
+	off := RequireLogin(nil, "view")
+	required := RequireLogin(map[string]any{"login_to_write": true, "required": []string{"save"}})
+	skip := RequireLogin(map[string]any{"login_to_write": true, "skip": []string{"hook"}})
+
+	cases := []struct {
+		name   string
+		h      gin.HandlerFunc
+		method string
+		key    string
+		token  string
+		want   bool
+	}{
+		{"guest reads public", on, http.MethodGet, "view", "", true},
+		{"guest reads private", on, http.MethodGet, "save", "", false},
+		{"guest posts public", on, http.MethodPost, "view", "", false},
+		{"guest deletes public", on, http.MethodDelete, "view", "", false},
+		{"guest posts built-in public", on, http.MethodPost, "tag-types", "", false},
+		{"user posts public", on, http.MethodPost, "view", "tok", true},
+		{"bad token posts public", on, http.MethodPost, "view", "bad", false},
+		{"off: guest posts public", off, http.MethodPost, "view", "", true},
+		{"guest reads non-required", required, http.MethodGet, "list", "", true},
+		{"guest posts non-required", required, http.MethodPost, "list", "", false},
+		{"user posts non-required", required, http.MethodPost, "list", "tok", true},
+		{"guest posts skipped", skip, http.MethodPost, "hook", "", true},
+	}
+	for _, tc := range cases {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(tc.method, "/x?key="+tc.key, nil)
+		if tc.token != "" {
+			c.Request.Header.Set("Authorization", tc.token)
+		}
+		tc.h(c)
+		if got := !c.IsAborted(); got != tc.want {
 			t.Errorf("%s: passed=%v, want %v", tc.name, got, tc.want)
 		}
 	}
