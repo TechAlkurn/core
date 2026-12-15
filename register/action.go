@@ -586,7 +586,7 @@ func sendErrorToGitLab(description string) error {
 //     if !rpc.CheckBody(c) {
 //     return
 //     }
-func CheckBody(c *gin.Context) bool {
+func (r *GrpcAction[Req, Res]) CheckBody(c *gin.Context) bool {
 	err := bodyError(c)
 	if err == nil {
 		return true
