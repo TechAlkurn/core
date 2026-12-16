@@ -30,6 +30,7 @@ import (
 	"slices"
 
 	"github.com/TechAlkurn/core/action"
+	"github.com/TechAlkurn/core/config"
 	"github.com/TechAlkurn/core/cons"
 	"github.com/TechAlkurn/core/db/activerecord"
 	"github.com/TechAlkurn/core/lib"
@@ -182,6 +183,9 @@ func (d *draft) authorizeSender() error {
 // saveMessage edits the message named by created_at, or appends a new one to
 // the conversation (creating the conversation when there is none yet).
 func (d *draft) saveMessage() (*Message, error) {
+	config.Log.Printf("messageId: %v\n", d.messageId)
+	config.Log.Printf("createdAt: %v\n", d.createdAt)
+
 	if d.messageId > 0 && d.createdAt > 0 {
 		return d.updateMessage()
 	}
