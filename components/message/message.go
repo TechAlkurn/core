@@ -19,6 +19,7 @@
 // The form fields are: text, message_id or identifier (an existing
 // conversation), created_at (with message_id: edit that message), sender_id,
 // staff_id, recipients, attachments, and the objects module, item, info, group.
+// message_id and created_at may also come from the URL query.
 package message
 
 import (
@@ -145,13 +146,17 @@ func newDraft(cfg Config, in activerecord.Payload, trusted bool) *draft {
 		form = map[string]any{}
 	}
 	d := &draft{cfg: cfg, form: form, trusted: trusted}
-	// The conversation may be named in the form or in the URL; the form wins.
+	// The conversation, and with created_at an existing message to edit, may be
+	// named in the form or in the URL; the form wins.
+	query := action.HttpRequest(in)
 	d.messageId = toID(form["message_id"])
 	if d.messageId == 0 {
-		d.messageId = lib.ToUint32(action.HttpRequest(in).Query("message_id"))
+		d.messageId = lib.ToUint32(query.Query("message_id"))
 	}
-	// created_at in the form names an existing message to edit.
 	d.createdAt = toUint(form["created_at"])
+	if d.createdAt == 0 {
+		d.createdAt = lib.ToUint64(query.Query("created_at"))
+	}
 	d.senderId = toID(form["sender_id"])
 	return d
 }

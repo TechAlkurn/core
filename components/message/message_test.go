@@ -174,6 +174,17 @@ func TestPermissions(t *testing.T) {
 		t.Errorf("edit not saved: %+v", edited)
 	}
 
+	// The same edit named in the URL must not add a message.
+	as(1, func() {
+		item, err := s.Send(&activerecord.Request{Query: "message_id=" + id + "&created_at=" + at, Form: []byte(`{"text":"by url"}`)})
+		if err != nil || item.CreatedAt != first.CreatedAt {
+			t.Errorf("edit by URL: %+v, %v", item, err)
+		}
+	})
+	if count(t, "SELECT COUNT(*) FROM user_message") != 1 || count(t, "SELECT COUNT(*) FROM user_message WHERE text = 'by url'") != 1 {
+		t.Error("edit by URL did not update the message")
+	}
+
 	admin := New(Config{CanPost: func(sender uint32, members []uint32) bool {
 		slices.Sort(members)
 		return sender == 4 && slices.Equal(members, []uint32{1, 2})
