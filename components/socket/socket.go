@@ -8,7 +8,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/TechAlkurn/core/config"
@@ -35,6 +37,8 @@ const (
 type client struct {
 	conn *websocket.Conn
 	mu   sync.Mutex
+	// userID is the logged-in user, 0 until the client authenticates.
+	userID atomic.Uint32
 }
 
 func (cl *client) write(data []byte) error {
@@ -47,8 +51,33 @@ func (cl *client) write(data []byte) error {
 var (
 	clientsMu sync.RWMutex
 	clients   = make(map[*websocket.Conn]*client)
+	// Broadcast reaches every connected client, logged in or not. Use
+	// SendToUsers for anything that is not public.
 	Broadcast = make(chan map[string]any)
+	direct    = make(chan directMessage)
 )
+
+// directMessage is a message for the connections of specific users only.
+type directMessage struct {
+	Users []uint32        `json:"users"`
+	Data  json.RawMessage `json:"data"`
+}
+
+// SendToUsers delivers message to the authenticated connections of the given
+// users, on every instance of the app. Like a send on Broadcast, it needs the
+// SocketHandler.Broadcast loop to be running.
+func SendToUsers(users []uint32, message map[string]any) {
+	users = slices.DeleteFunc(slices.Clone(users), func(id uint32) bool { return id == 0 })
+	if len(users) == 0 {
+		return
+	}
+	data, err := json.Marshal(message)
+	if err != nil {
+		log.Println("WebSocket message marshal error:", err)
+		return
+	}
+	direct <- directMessage{Users: users, Data: data}
+}
 
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
@@ -63,10 +92,59 @@ type SocketHandler interface {
 	Broadcast()
 }
 
-type socketHandler struct{}
+// Authenticator returns the user a token belongs to.
+type Authenticator func(token string) (uint32, error)
 
-func NewSocketHandler() SocketHandler {
-	return &socketHandler{}
+type socketHandler struct {
+	auth Authenticator
+}
+
+// NewSocketHandler creates the handler. With an Authenticator, a client can log
+// in and then receives what is sent to it with SendToUsers. It logs in with an
+// Authorization header on the upgrade request, or (browsers can't set one) by
+// sending a frame at any time:
+//
+//	{"type": "auth", "token": "Bearer ..."}
+//
+// answered by {"type": "auth", "success": true|false}. An empty or invalid
+// token logs the connection out. Clients that never log in still receive
+// Broadcast messages.
+func NewSocketHandler(auth ...Authenticator) SocketHandler {
+	handler := &socketHandler{}
+	if len(auth) > 0 {
+		handler.auth = auth[0]
+	}
+	return handler
+}
+
+// login sets the client's user from token; a bad token leaves it anonymous.
+func (base *socketHandler) login(cl *client, token string) bool {
+	var userID uint32
+	if token != "" {
+		if id, err := base.auth(token); err == nil {
+			userID = id
+		}
+	}
+	cl.userID.Store(userID)
+	return userID != 0
+}
+
+// handleFrame processes an auth frame; any other frame is ignored.
+func (base *socketHandler) handleFrame(cl *client, data []byte) {
+	if base.auth == nil {
+		return
+	}
+	var frame struct {
+		Type  string `json:"type"`
+		Token string `json:"token"`
+	}
+	if json.Unmarshal(data, &frame) != nil || frame.Type != "auth" {
+		return
+	}
+	reply, _ := json.Marshal(map[string]any{"type": "auth", "success": base.login(cl, frame.Token)})
+	if err := cl.write(reply); err != nil {
+		log.Println("WebSocket write error:", err)
+	}
 }
 
 func addClient(conn *websocket.Conn) *client {
@@ -101,7 +179,7 @@ func (base *socketHandler) Handler(c *gin.Context) {
 		return
 	}
 
-	addClient(conn)
+	cl := addClient(conn)
 	done := make(chan struct{})
 	defer func() {
 		close(done)
@@ -118,12 +196,17 @@ func (base *socketHandler) Handler(c *gin.Context) {
 
 	go pingLoop(conn, done)
 
+	if token := c.GetHeader("Authorization"); token != "" && base.auth != nil {
+		base.login(cl, token)
+	}
 	for {
-		if _, _, err := conn.ReadMessage(); err != nil {
+		_, data, err := conn.ReadMessage()
+		if err != nil {
 			logReadError(err)
 			return
 		}
 		_ = conn.SetReadDeadline(time.Now().Add(pongWait))
+		base.handleFrame(cl, data)
 	}
 }
 
@@ -168,7 +251,8 @@ func logReadError(err error) {
 }
 
 // Broadcast consumes the Broadcast channel and sends each message to every
-// connected client across all instances of the app.
+// connected client across all instances of the app. It also delivers
+// SendToUsers messages to the users they are for.
 //
 // When Redis is configured (config.InitRedis called and REDIS_ADDR set), each
 // message is published to a Redis channel and every instance, this one
@@ -181,23 +265,43 @@ func (base *socketHandler) Broadcast() {
 	if rdb != nil {
 		startSubscriber(rdb)
 	}
-	for message := range Broadcast {
-		data, err := json.Marshal(message)
-		if err != nil {
-			log.Println("WebSocket broadcast marshal error:", err)
-			continue
-		}
-		if rdb != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), writeWait)
-			err = rdb.Publish(ctx, redisChannel(), data).Err()
-			cancel()
-			if err == nil {
-				continue // delivered locally by the subscriber
+	for {
+		select {
+		case message := <-Broadcast:
+			data, err := json.Marshal(message)
+			if err != nil {
+				log.Println("WebSocket broadcast marshal error:", err)
+				continue
 			}
-			log.Println("WebSocket redis publish failed, delivering to local clients only:", err)
+			if !publish(rdb, redisChannel(), data) {
+				deliverLocal(data)
+			}
+		case message := <-direct:
+			data, err := json.Marshal(message)
+			if err != nil {
+				log.Println("WebSocket message marshal error:", err)
+				continue
+			}
+			if !publish(rdb, redisDirectChannel(), data) {
+				deliverToUsers(message)
+			}
 		}
-		deliverLocal(data)
 	}
+}
+
+// publish hands data to every instance through Redis. It returns false when
+// the caller must deliver to this instance's clients itself.
+func publish(rdb *redis.Client, channel string, data []byte) bool {
+	if rdb == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), writeWait)
+	defer cancel()
+	if err := rdb.Publish(ctx, channel, data).Err(); err != nil {
+		log.Println("WebSocket redis publish failed, delivering to local clients only:", err)
+		return false
+	}
+	return true // delivered locally by the subscriber
 }
 
 // redisClient returns the shared Redis client, or nil when Redis isn't set up.
@@ -225,6 +329,13 @@ func redisChannel() string {
 	return "core:socket:broadcast:" + name
 }
 
+// redisDirectChannel carries SendToUsers messages. It is separate so an
+// instance still running an older version, which sends everything on the main
+// channel to everyone, never sees them.
+func redisDirectChannel() string {
+	return redisChannel() + ":direct"
+}
+
 var subscribeOnce sync.Once
 
 // startSubscriber delivers messages from the Redis channel to this instance's
@@ -233,27 +344,49 @@ var subscribeOnce sync.Once
 // own; messages published while it is disconnected are not replayed.
 func startSubscriber(rdb *redis.Client) {
 	subscribeOnce.Do(func() {
-		channel := redisChannel()
+		channel, directChannel := redisChannel(), redisDirectChannel()
 		ctx, cancel := context.WithTimeout(context.Background(), writeWait)
 		if err := rdb.Ping(ctx).Err(); err != nil {
 			log.Printf("WebSocket redis unreachable at startup (%v); will keep retrying on %q", err, channel)
 		}
 		cancel()
 
-		pubsub := rdb.Subscribe(context.Background(), channel)
+		pubsub := rdb.Subscribe(context.Background(), channel, directChannel)
 		go func() {
 			for msg := range pubsub.Channel() {
-				deliverLocal([]byte(msg.Payload))
+				if msg.Channel != directChannel {
+					deliverLocal([]byte(msg.Payload))
+					continue
+				}
+				var message directMessage
+				if err := json.Unmarshal([]byte(msg.Payload), &message); err != nil {
+					log.Println("WebSocket redis message error:", err)
+					continue
+				}
+				deliverToUsers(message)
 			}
 		}()
 	})
 }
 
 // deliverLocal sends data to the clients connected to this instance.
-// It writes outside the map lock so one slow client can't block new
-// connections from registering.
 func deliverLocal(data []byte) {
-	for _, cl := range snapshotClients() {
+	deliver(snapshotClients(), data)
+}
+
+// deliverToUsers sends a message to its users' connections to this instance.
+func deliverToUsers(message directMessage) {
+	list := slices.DeleteFunc(snapshotClients(), func(cl *client) bool {
+		id := cl.userID.Load()
+		return id == 0 || !slices.Contains(message.Users, id)
+	})
+	deliver(list, message.Data)
+}
+
+// deliver writes outside the map lock so one slow client can't block new
+// connections from registering.
+func deliver(list []*client, data []byte) {
+	for _, cl := range list {
 		if err := cl.write(data); err != nil {
 			log.Println("WebSocket write error:", err)
 			removeClient(cl.conn)
