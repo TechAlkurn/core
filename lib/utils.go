@@ -140,7 +140,7 @@ func IpAdressPort(c *gin.Context) string {
 }
 
 func SiteUrl(template_url string, params map[string]any) string {
-	// var url string
+	// var url string	
 	url := os.Getenv("domainBase")
 	if strings.Contains(template_url, "://") {
 		url = template_url
