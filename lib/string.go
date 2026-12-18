@@ -223,3 +223,32 @@ func ExtractLink(content string) []string {
 	re := regexp.MustCompile(urlRegex)
 	return re.FindAllString(content, -1)
 }
+
+var (
+	excerptBlockRe = regexp.MustCompile(`(?is)<(script|style)[^>]*>.*?</(script|style)>`)
+	excerptTagRe   = regexp.MustCompile(`(?s)<[^>]*>`)
+	excerptDataRe  = regexp.MustCompile(`data:[a-zA-Z0-9.+/-]+;base64,[A-Za-z0-9+/=]+`)
+	excerptSpaceRe = regexp.MustCompile(`[\s\p{Z}]+`) // \s alone misses &nbsp; (U+00A0)
+)
+
+// CmsExcerpt turns HTML content into a plain-text preview of at most max
+// characters: drops script/style blocks, tags and inline base64 data, decodes
+// entities, collapses whitespace, and cuts at a word boundary with "…".
+func CmsExcerpt(content string, max int) string {
+	if content == "" || max <= 0 {
+		return ""
+	}
+	text := excerptBlockRe.ReplaceAllString(content, " ")
+	text = excerptTagRe.ReplaceAllString(text, " ")
+	text = excerptDataRe.ReplaceAllString(text, " ")
+	text = html.UnescapeString(text)
+	text = strings.TrimSpace(excerptSpaceRe.ReplaceAllString(text, " "))
+	if utf8.RuneCountInString(text) <= max {
+		return text
+	}
+	cut := string([]rune(text)[:max])
+	if i := strings.LastIndexByte(cut, ' '); i > max/2 {
+		cut = cut[:i]
+	}
+	return strings.TrimRight(cut, " ,.;:-") + "…"
+}
