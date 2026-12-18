@@ -769,6 +769,8 @@ func (ar *ActiveRecord[T]) Save(fields any, tx ...*gorm.DB) (*T, error) {
 }
 
 // SaveDB upserts model using the provided fields map.
+// Updating an existing record ignores primary-key values in fields, so request
+// data can't redirect the write to another row; inserts still use them.
 // Optional: pass a GORM transaction as second argument.
 func (ar *ActiveRecord[T]) SaveDB(model *T, fields any, tx ...*gorm.DB) (*T, error) {
 	if fieldsArray, ok := fields.([]byte); ok {
@@ -781,6 +783,9 @@ func (ar *ActiveRecord[T]) SaveDB(model *T, fields any, tx ...*gorm.DB) (*T, err
 	}
 	attributes := ar.sanitizeAttributes(fields)
 	isNew := ar.IsNewRecord(model)
+	if !isNew {
+		ar.dropPrimaryKeys(attributes)
+	}
 	if len(attributes) > 0 {
 		if err := lib.ToLoad(attributes, model); err != nil {
 			return nil, fmt.Errorf("SaveDB[%s]: %w", ar.GetModel(), err)
@@ -1024,6 +1029,18 @@ func (ar *ActiveRecord[T]) sanitizeAttributes(fields any) map[string]any {
 		return map[string]any{}
 	}
 	return ar.dirtyAttributes(attribute)
+}
+
+// dropPrimaryKeys removes T's primary-key columns from attributes, which is
+// keyed by JSON tag (see dirtyAttributes).
+func (ar *ActiveRecord[T]) dropPrimaryKeys(attributes map[string]any) {
+	t := reflect.TypeFor[T]()
+	for _, fieldName := range pkSchema(new(T)) {
+		if field, ok := t.FieldByName(fieldName); ok {
+			tag, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+			delete(attributes, tag)
+		}
+	}
 }
 
 func (ar *ActiveRecord[T]) dirtyAttributes(fields map[string]any) map[string]any {
