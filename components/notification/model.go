@@ -52,7 +52,9 @@ type Notification struct {
 }
 
 // notificationRow and legacyNotificationRow write core_notification; only the
-// name of the key column differs.
+// name of the key column differs. The columns are a named embedded field:
+// GORM skips an anonymous field of an unexported type, which made every
+// insert `INSERT INTO core_notification VALUES()`.
 type notificationColumns struct {
 	ActionId  uint32 `gorm:"column:action_id"`
 	ItemId    uint32 `gorm:"column:item_id"`
@@ -63,15 +65,15 @@ type notificationColumns struct {
 }
 
 type notificationRow struct {
-	Id uint32 `gorm:"column:id;primaryKey;autoIncrement"`
-	notificationColumns
+	Id   uint32              `gorm:"column:id;primaryKey;autoIncrement"`
+	Cols notificationColumns `gorm:"embedded"`
 }
 
 func (notificationRow) TableName() string { return "core_notification" }
 
 type legacyNotificationRow struct {
-	Id uint32 `gorm:"column:message_id;primaryKey;autoIncrement"`
-	notificationColumns
+	Id   uint32              `gorm:"column:message_id;primaryKey;autoIncrement"`
+	Cols notificationColumns `gorm:"embedded"`
 }
 
 func (legacyNotificationRow) TableName() string { return "core_notification" }

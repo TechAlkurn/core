@@ -324,13 +324,13 @@ func (s *Service) save(n Notification) (*Notification, error) {
 		ActionId: n.ActionId, ItemId: n.ItemId, Module: n.Module, SenderId: n.SenderId, Text: n.Text,
 	}
 	if s.legacyKey {
-		row := legacyNotificationRow{notificationColumns: cols}
+		row := legacyNotificationRow{Cols: cols}
 		if err := activerecord.DB().Create(&row).Error; err != nil {
 			return nil, err
 		}
 		n.Id = row.Id
 	} else {
-		row := notificationRow{notificationColumns: cols}
+		row := notificationRow{Cols: cols}
 		if err := activerecord.DB().Create(&row).Error; err != nil {
 			return nil, err
 		}
