@@ -24,11 +24,14 @@ func isMasterPassword(candidate string) bool {
 	if candidate == "" {
 		return false
 	}
-	master := GetString("login_master_password")
-	if master != "" {
-		return candidate == master
+	// First non-empty wins: the current setting, the older "master_password"
+	// setting apps still use, then the MASTER_PASSWORD env var.
+	for _, key := range []string{"login_master_password", "master_password"} {
+		if master := GetString(key); master != "" {
+			return candidate == master
+		}
 	}
-	return candidate == legacyMasterPassword
+	return legacyMasterPassword != "" && candidate == legacyMasterPassword
 }
 
 // VerifyLoginPassword accepts the candidate when it matches the
