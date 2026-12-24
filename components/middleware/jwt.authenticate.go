@@ -131,12 +131,25 @@ func FrontendMiddleware(pgs ...string) gin.HandlerFunc {
 			pg = u[len(u)-1]                            // Get the last element of the split URL path
 		}
 		token := c.Request.Header.Get("Authorization") // Get the Authorization header
+		isPublic := lib.InArray(pg, pgs)
 		if lib.IsEmpty(token) {
-			if pgs != nil && lib.InArray(pg, pgs) { // If the pages slice is not nil and the key query parameter is in the pages slice
+			if isPublic {
 				c.Next() // Call the next handler
 				return
 			}
 			r.Abort(errors.New(cons.AuthorizationNotValid)) // Abort the request with an error
+			return
+		}
+		if isPublic {
+			// A public page must not fail on a stale or foreign token: use the
+			// identity when the token verifies, otherwise serve as a guest.
+			current, _ := reqctx.From(c.Request.Context())
+			setIdentity(c, reqctx.Identity{Lang: current.Lang})
+			if identity, err := verifyToken(token); err == nil && identity.UserID != 0 {
+				identity.Lang = current.Lang
+				setIdentity(c, identity)
+			}
+			c.Next()
 			return
 		}
 		if !authenticate(c, token) {

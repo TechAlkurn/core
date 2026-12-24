@@ -244,10 +244,17 @@ func RequireLogin(params map[string]any, pgs ...string) gin.HandlerFunc {
 				c.Next()
 				return
 			}
-			// check lets a public key through without a token, so stop a
-			// guest write here; with a token, check verifies it.
-			if write && c.GetHeader("Authorization") == "" {
-				action.NewResponse(c).Abort(errors.New(cons.AuthorizationNotValid))
+			// check lets a public key through without a token, or with one
+			// that fails to verify, so a write needs a valid login here.
+			if write {
+				token := c.GetHeader("Authorization")
+				if token == "" {
+					action.NewResponse(c).Abort(errors.New(cons.AuthorizationNotValid))
+					return
+				}
+				if authenticate(c, token) {
+					c.Next()
+				}
 				return
 			}
 			check(c) // aborts without a valid token, otherwise calls c.Next()
