@@ -64,9 +64,10 @@ func (entity *UserAttempt) IncrementLoginAttempt() {
 	}
 }
 
+// ClearLoginAttempt removes this key's counter only. It must never touch other
+// keys: one user's successful login would otherwise lift every lockout.
 func (entity *UserAttempt) ClearLoginAttempt() {
 	if lib.NotEmpty(entity.Key) {
 		activerecord.Exec("DELETE FROM `user_login_attempt` WHERE `key` = ?", entity.Key)
 	}
-	activerecord.Exec("TRUNCATE TABLE `user_login_attempt`")
 }

@@ -59,8 +59,6 @@ func (srv *jwtService) VerifyToken(authorization string) (user map[string]any, e
 	if !ok || !token.Valid {
 		return nil, errors.New(cons.AuthRequired)
 	}
-	// config.Log.Printf("claims: %v\n", claims)
-
 	if lib.IsEmpty(claims["logged_id"]) || claims["logged_id"] == 0 {
 		return nil, errors.New(cons.AuthRequired)
 	}
