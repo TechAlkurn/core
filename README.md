@@ -20,6 +20,7 @@ Requires Go 1.26+.
 | `components/middleware`                                       | JWT auth (frontend/backend), RBAC, recovery, timeouts, concurrency limit, Prometheus metrics                                                                  |
 | `components/rbac`                                             | Port of Yii2 `DbManager` RBAC (same table schema)                                                                                                             |
 | `components/crud`                                             | Generic save/delete/view/list for one table with ownership rules, for gRPC service methods                                                                    |
+| `components/typesense`                                        | Typesense client, zero-downtime reindex, and a property catalog schema + query mapping; MySQL stays the source of truth                                       |
 | `components/*`                                                | `authorization` (JWT/PASETO), `gateway` (Stripe), `mailers`, `fcm`, `sms`, `socket`, `agora`, `uploader`, `image`, `calendar`, `cache`, `mutex`, `attempt`, … |
 | `cons`                                                        | Shared constants and error messages (mirror of the host's `pkg/enum`)                                                                                         |
 | `lib`                                                         | PHP-style helpers, type conversion, JWT, encryption, `DateTime`, `.ics` generation                                                                            |
@@ -146,6 +147,48 @@ c.Set("k", v)
 v := c.GetDefault("k", fallback)
 ```
 
+### Catalog search (Typesense)
+
+Typesense finds and ranks the ids; `SearchPage` loads the rows through GORM, so the response JSON stays the same as the MySQL search.
+
+```go
+import "github.com/TechAlkurn/core/components/typesense"
+
+client, err := typesense.NewFromEnv() // ErrNotConfigured: keep using MySQL
+index := typesense.NewIndex(client, typesense.IndexConfig[model.UserCatalog]{
+	Schema: typesense.CatalogSchema("user_catalog", ""), // "ar" for Arabic tokenizing
+	ID:     func(m *model.UserCatalog) string { return strconv.Itoa(int(m.Id)) },
+	Document: func(m *model.UserCatalog) (any, error) {
+		if m.IsDeleted != nil {
+			return nil, nil // removes it from the index
+		}
+		doc, err := typesense.NewCatalogDocument(m) // the row's own columns
+		if err != nil {
+			return nil, err
+		}
+		// then set doc.Address, City, StateCode, CountryCode, Geo, Prices,
+		// AmenityIds and HasVideo from the preloaded relations
+		return doc, nil
+	},
+})
+
+// Preload everything Document reads, here and for Save and Sync.
+_, err = index.Reindex(ctx, db.Preload("Location").Preload("UserCatalogPrices").Preload("UserCatalogAmenities"))
+err = index.Save(ctx, item) // after the transaction commits
+
+// Search, with MySQL as the fallback for unsupported filters and outages.
+var page paginate.Page
+p, err := typesense.CatalogQuery(query, typesense.CatalogOptions{RadiusMiles: radius})
+if err == nil {
+	page, err = index.SearchPage(ctx, p, db.Where("is_deleted IS NULL"), helpers.Transform[model.UserCatalog])
+}
+if err != nil {
+	page = mysqlSearch()
+}
+```
+
+Run `index.Sync(ctx, db.Where("updated_at >= ?", since))` from cron to catch raw-SQL writes and failed saves. SQL that does not touch `updated_at`, and hard deletes, need a `Save`/`Delete` call or a `Reindex`.
+
 ## Configuration
 
 Everything is read from environment variables when it's used, so loading a `.env` at startup is enough.
@@ -158,6 +201,7 @@ Everything is read from environment variables when it's used, so loading a `.env
 | `PASETO_KEY`                                           | PASETO tokens (hex)                                               |
 | `DB_NAME`, `DB_URL`                                    | MySQL connection                                                  |
 | `REDIS_ADDR`                                           | Redis                                                             |
+| `TYPESENSE_HOST` / `TYPESENSE_API_KEY`                 | Typesense base URL(s), comma-separated, and server key            |
 | `GRPC_HOST`, `GRPC_PORT`, `GRPC_TARGETS`               | gRPC server/client addresses                                      |
 | `GRPC_AUTH_TOKEN`                                      | Internal gRPC shared secret (defaults to an HMAC of `SECRET_KEY`) |
 | `GRPC_REFLECTION`                                      | Enable gRPC reflection                                            |
