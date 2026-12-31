@@ -33,7 +33,6 @@ import (
 
 	"github.com/TechAlkurn/core/components/fcm"
 	"github.com/TechAlkurn/core/components/socket"
-	"github.com/TechAlkurn/core/config"
 	"github.com/TechAlkurn/core/cons"
 	"github.com/TechAlkurn/core/db/activerecord"
 	"github.com/TechAlkurn/core/lib"
@@ -405,12 +404,8 @@ func UpdateMessageId(item map[string]any, messageId uint32) {
 		module = "UserProfile"
 		primary = map[string]any{"user_id": itemId}
 	}
-	config.Log.Printf("module: %v\n", module)
-	config.Log.Printf("module data: %v\n", map[string]any{
-		"table":      module,
-		"fields":     map[string]any{"message_id": messageId},
-		"primary_id": primary,
-	})
+	// config.Log.Printf("module: %v\n", module)
+	// config.Log.Printf("data: %v\n", map[string]any{"table": module, "fields": map[string]any{"message_id": messageId}, "primary_id": primary})
 
 	_, err := activerecord.UpdateFormDB(map[string]any{
 		"table":      module,
