@@ -216,7 +216,6 @@ func (d *draft) saveMessage() (*Message, error) {
 			return nil, err
 		}
 	}
-
 	identifier, err := d.saveThread(conversation)
 	if err != nil {
 		return nil, err

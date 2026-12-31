@@ -259,7 +259,6 @@ func (s *Service) handle(e *Event) error {
 		}
 		s.broadcast(recipients, live)
 	}
-
 	if flag(action.IsFcm) == cons.CORE_NOTIFICATION_ACTION_IS_FCM_YES {
 		body := lib.Translate(str(action.ReceiverFormat), mailer)
 		for _, id := range recipients {
