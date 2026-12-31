@@ -33,6 +33,7 @@ import (
 
 	"github.com/TechAlkurn/core/components/fcm"
 	"github.com/TechAlkurn/core/components/socket"
+	"github.com/TechAlkurn/core/config"
 	"github.com/TechAlkurn/core/cons"
 	"github.com/TechAlkurn/core/db/activerecord"
 	"github.com/TechAlkurn/core/lib"
@@ -218,6 +219,7 @@ func (s *Service) handle(e *Event) error {
 	if err != nil {
 		return err
 	}
+	// config.Log.Printf("IsMessage: %v\n", flag(action.IsMessage))
 
 	if flag(action.IsMessage) == cons.CORE_NOTIFICATION_ACTION_IS_MESSAGE_YES {
 		s.message(n, action, recipients, mailer, item)
@@ -403,6 +405,13 @@ func UpdateMessageId(item map[string]any, messageId uint32) {
 		module = "UserProfile"
 		primary = map[string]any{"user_id": itemId}
 	}
+	config.Log.Printf("module: %v\n", module)
+	config.Log.Printf("module data: %v\n", map[string]any{
+		"table":      module,
+		"fields":     map[string]any{"message_id": messageId},
+		"primary_id": primary,
+	})
+
 	_, err := activerecord.UpdateFormDB(map[string]any{
 		"table":      module,
 		"fields":     map[string]any{"message_id": messageId},
