@@ -33,6 +33,7 @@ import (
 
 	"github.com/TechAlkurn/core/components/fcm"
 	"github.com/TechAlkurn/core/components/socket"
+	"github.com/TechAlkurn/core/config"
 	"github.com/TechAlkurn/core/cons"
 	"github.com/TechAlkurn/core/db/activerecord"
 	"github.com/TechAlkurn/core/lib"
@@ -346,7 +347,10 @@ func (s *Service) message(n *Notification, action *Action, recipients []uint32, 
 	if s.cfg.Message == nil {
 		return
 	}
-	text := "You are now connected/Here you can send or receive messages"
+	text := config.GetString("default_user_message_text")
+	if lib.IsEmpty(text) {
+		text = "You are now connected/Here you can send or receive messages"
+	}
 	if f := str(action.MessageFormat); f != "" {
 		text = lib.Translate(f, mailer)
 	}
