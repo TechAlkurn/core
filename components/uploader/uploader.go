@@ -6,15 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/gif"
-	"image/jpeg"
-	"image/png"
 	"io"
 	"log"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -34,7 +33,6 @@ import (
 	"github.com/disintegration/imaging"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"github.com/nfnt/resize"
 )
 
 // storagePath returns the public base URL for stored files. It is read at call
@@ -125,9 +123,9 @@ func (cmp *uploader) Upload(c *gin.Context) (medias []map[string]any, err error)
 	if err != nil {
 		return nil, fmt.Errorf("multipart form parse error: %w", err)
 	}
-	files := form.File["file"]
-	if len(files) == 0 {
-		return nil, errors.New(cons.NoFilesFound)
+	files, err := formFiles(form)
+	if err != nil {
+		return nil, err
 	}
 	//	config.Log.Infof("Upload: received %d file(s) for processing", len(files))
 	for i, file := range files {
@@ -144,8 +142,7 @@ func (cmp *uploader) Upload(c *gin.Context) (medias []map[string]any, err error)
 		}
 		var path string
 		if cmp.AwsS3 {
-			// Note: UPLOAD MULTIPLE IMAGE WITH MULTIPLE SIZE. LIKE 1200x900 & 500x600
-			path, err = cmp._s3upload(fp, file)
+			path, err = cmp._s3upload(c.Request.Context(), fp, file)
 		} else {
 			path, err = cmp._upload(c, file)
 		}
@@ -163,6 +160,25 @@ func (cmp *uploader) Upload(c *gin.Context) (medias []map[string]any, err error)
 	}
 	//	config.Log.Infof("Upload: completed, %d media row(s) returned", len(medias))
 	return medias, nil
+}
+
+// formFiles returns the files sent as "file", else those in any other field
+// ("files", "file[]", "image", ...). The error says what arrived instead.
+func formFiles(form *multipart.Form) ([]*multipart.FileHeader, error) {
+	if files := form.File["file"]; len(files) > 0 {
+		return files, nil
+	}
+	var files []*multipart.FileHeader
+	for _, name := range slices.Sorted(maps.Keys(form.File)) {
+		files = append(files, form.File[name]...)
+	}
+	if len(files) > 0 {
+		return files, nil
+	}
+	if len(form.Value) == 0 {
+		return nil, errors.New(cons.NoFilesFound + ": the form is empty")
+	}
+	return nil, fmt.Errorf("%s: %q sent as text, not as a file", cons.NoFilesFound, slices.Sorted(maps.Keys(form.Value)))
 }
 
 // Transform builds the API view of a core_media row: public path, thumb and
@@ -196,14 +212,8 @@ func (m *CoreMedia) Transform() *Transform {
 		thumbHeight := lib.ToInt(os.Getenv("THUMB_HEIGHT"))
 		bannerWidth := lib.ToInt(os.Getenv("BANNER_WIDTH"))
 		bannerHeight := lib.ToInt(os.Getenv("BANNER_HEIGHT"))
-		if config.IsAwsS3 {
-			// _s3upload stores resized copies under these same cache keys.
-			_, transform.Thumb = lib.ThumbS3(m.GetPath(), thumbWidth, thumbHeight)
-			_, transform.Banner = lib.ThumbS3(m.GetPath(), bannerWidth, bannerHeight)
-		} else {
-			transform.Thumb = mediaimage.Thumb(m.GetPath(), thumbWidth, thumbHeight)
-			transform.Banner = mediaimage.Thumb(m.GetPath(), bannerWidth, bannerHeight)
-		}
+		transform.Thumb = mediaimage.Thumb(m.GetPath(), thumbWidth, thumbHeight)
+		transform.Banner = mediaimage.Thumb(m.GetPath(), bannerWidth, bannerHeight)
 	}
 	if kind == cons.CORE_MEDIA_MIME_TYPE_VIDEO {
 		transform.VideoUrl = transform.Path
@@ -241,12 +251,24 @@ func columnString(v any) string {
 	return lib.ToString(v)
 }
 
-// SaveFile writes a streamed upload to local storage and records it in
+// SaveFile stores a streamed upload (S3 when enabled, else local disk) and records it in
 // core_media. metadata uses the lowercase keys "filename", "size" and
 // "mimetype" (the gen.Metadata JSON names); "path" is set here.
 func (cmp *uploader) SaveFile(metadata map[string]any, data []byte) (map[string]any, error) {
 	if metadata == nil || lib.IsEmpty(metadata["filename"]) {
 		return nil, errors.New(cons.NoFilesFound)
+	}
+	if cmp.AwsS3 {
+		path, err := cmp.storeS3(context.Background(), lib.ToString(metadata["filename"]), lib.ToString(metadata["mimetype"]), data)
+		if err != nil {
+			return nil, err
+		}
+		metadata["path"] = path
+		media, err := cmp._saveMedia(metadata)
+		if err != nil {
+			return nil, err
+		}
+		return transformMap(media), nil
 	}
 	// Ensure the directory exists
 	full_path, dir, newFileName := cmp.FilePath(lib.ToString(metadata["filename"]))
@@ -269,14 +291,13 @@ func (cmp *uploader) SaveFile(metadata map[string]any, data []byte) (map[string]
 }
 
 func (cmp *uploader) FilePath(filename string) (string, string, string) {
-	UPLOADROOT := ""
-	if !cmp.AwsS3 {
-		UPLOADROOT = os.Getenv("ROOT") + "/"
-	}
 	baseName := uuid.New().String()
 	newFileName := baseName + filepath.Ext(filename)
 	dir := lib.ChunkSplit(lib.Substr(baseName, 0, 8), 1, "/")
-	fullPath := UPLOADROOT + "uploads/storage/" + dir
+	fullPath := os.Getenv("ROOT") + "/uploads/storage/" + dir
+	if cmp.AwsS3 {
+		fullPath = lib.S3StorageDir() + "/" + dir
+	}
 	return fullPath, dir, newFileName
 }
 
@@ -351,137 +372,89 @@ func (cmp *uploader) UploadToGCS(bucketName, filePath string, data []byte) (stri
 	return publicURL, nil
 }
 
-// UploadFileToS3 saves a file to aws bucket and returns the url to the file and an error if there's any
-func (cmp *uploader) _s3upload(file multipart.File, fileHeader *multipart.FileHeader) (string, error) {
-	// get the file size and read
-	// the file content into a buffer
-
-	buffer, err := io.ReadAll(file)
+// _s3upload sends a multipart upload to the bucket and returns its core_media path.
+func (cmp *uploader) _s3upload(ctx context.Context, file multipart.File, fileHeader *multipart.FileHeader) (string, error) {
+	data, err := io.ReadAll(file)
 	if err != nil {
 		return "", err
 	}
-	full_path, dir, newFileName := cmp.FilePath(fileHeader.Filename)
-
-	// create a unique file name for the file
-	fileName := full_path + newFileName
-	baseName := dir + newFileName
-	// cfg.Log.Println("newFileName: ", newFileName)
-	// cfg.Log.Println("dir: ", dir)
-	// cfg.Log.Println("fileName: ", fileName)
-	// cfg.Log.Println("base file name: ", baseName)
-	bucketName := os.Getenv("S3_BUCKET")
-
-	// cfg.Log.Println("bucket_name:", bucket_name)
-	// config settings: this is where you choose the bucket,
-	// filename, content-type and storage class of the file
-	// you're uploading
-
-	/* New code */
-
-	// Get the width and height of the image
-	width, height, err := cmp._imageDimensions(bytes.NewReader(buffer))
-	if err != nil {
-		// Not a decodable image (video, pdf, svg, …): store the original as-is.
-		_, err = config.AwsS3.PutObject(context.TODO(), &s3.PutObjectInput{
-			Bucket:               aws.String(bucketName),
-			Key:                  aws.String(fileName),
-			ACL:                  types.ObjectCannedACLPublicRead,
-			Body:                 bytes.NewReader(buffer),
-			ContentLength:        aws.Int64(int64(len(buffer))),
-			ContentType:          aws.String(http.DetectContentType(buffer)),
-			ServerSideEncryption: types.ServerSideEncryptionAes256,
-			StorageClass:         types.StorageClass("INTELLIGENT_TIERING"),
-		})
-		if err != nil {
-			return "", err
-		}
-		return baseName, nil
-	}
-	var fileSizes []map[string]any
-	if width > 0 && height > 0 {
-		fileSizes = append(fileSizes, map[string]any{"w": width, "h": height, "f": fileName})
-	}
-	// Cache keys come from lib.ThumbS3 so the URLs Transform() returns point
-	// at exactly these objects (and thumb/banner don't overwrite each other).
-	cacheKey := func(w, h int) string {
-		key, _ := lib.ThumbS3(baseName, w, h)
-		return key
-	}
-	thumbWidth := lib.ToInt(os.Getenv("THUMB_WIDTH"))
-	thumbHeight := lib.ToInt(os.Getenv("THUMB_HEIGHT"))
-	if thumbWidth > 0 && thumbHeight > 0 {
-		fileSizes = append(fileSizes, map[string]any{"w": thumbWidth, "h": thumbHeight, "f": cacheKey(thumbWidth, thumbHeight)})
-	}
-	bannerWidth := lib.ToInt(os.Getenv("BANNER_WIDTH"))
-	bannerHeight := lib.ToInt(os.Getenv("BANNER_HEIGHT"))
-	if bannerWidth > 0 && bannerHeight > 0 {
-		fileSizes = append(fileSizes, map[string]any{"w": bannerWidth, "h": bannerHeight, "f": cacheKey(bannerWidth, bannerHeight)})
-	}
-
-	// cfg.Log.Println("fileSizes:", fileSizes)
-
-	for _, s := range fileSizes {
-		// Resize the image
-		w := lib.ToInt(fmt.Sprintf("%v", s["w"]))
-		h := lib.ToInt(fmt.Sprintf("%v", s["h"]))
-		fileName := fmt.Sprintf("%v", s["f"])
-
-		// cfg.Log.Println("w:", w)
-		// cfg.Log.Println("h:", h)
-		resizedImage, err := cmp.resizeImage(buffer, w, h) // Specify the desired width and height
-		if err != nil {
-			return "", err
-		}
-
-		// Convert the resized image to bytes
-		var resizedBuffer bytes.Buffer
-		if err = cmp._encodeImage(&resizedBuffer, resizedImage, fileHeader.Filename); err != nil {
-			return "", err
-		}
-
-		// Upload the resized image to AWS S3
-		_, err = config.AwsS3.PutObject(context.TODO(), &s3.PutObjectInput{
-			Bucket:               aws.String(bucketName),
-			Key:                  aws.String(fileName),
-			ACL:                  types.ObjectCannedACLPublicRead,
-			Body:                 bytes.NewReader(resizedBuffer.Bytes()),
-			ContentLength:        aws.Int64(int64(resizedBuffer.Len())),
-			ContentType:          aws.String(http.DetectContentType(resizedBuffer.Bytes())),
-			ServerSideEncryption: types.ServerSideEncryptionAes256,
-			StorageClass:         types.StorageClass("INTELLIGENT_TIERING"),
-		})
-		// Upload the resized image to AWS S3
-		if err != nil {
-			return "", err
-		}
-	}
-
-	/* New code end */
-
-	return baseName, nil
+	return cmp.storeS3(ctx, fileHeader.Filename, fileHeader.Header.Get("Content-Type"), data)
 }
 
-func (cmp *uploader) _imageDimensions(reader io.Reader) (int, int, error) {
-	img, _, err := image.DecodeConfig(reader)
-	if err != nil {
-		return 0, 0, err
+// storeS3 uploads the original bytes, untouched, plus a thumb and a banner copy
+// for resizable images. Nothing is written to local disk. It returns the path
+// saved in core_media, i.e. the key without the lib.S3StorageDir() prefix.
+func (cmp *uploader) storeS3(ctx context.Context, filename, mimetype string, data []byte) (string, error) {
+	if config.AwsS3 == nil {
+		return "", errors.New("S3 client is not initialised: call config.InitAws at startup")
 	}
-	return img.Width, img.Height, nil
+	fullPath, dir, newFileName := cmp.FilePath(filename)
+	path := dir + newFileName
+	if err := cmp.putS3(ctx, fullPath+newFileName, contentType(filename, mimetype, data), data); err != nil {
+		return "", err
+	}
+	if !mediaimage.Resizable(path) {
+		return path, nil
+	}
+	if _, _, err := image.DecodeConfig(bytes.NewReader(data)); err != nil {
+		// Named like an image but not one: keep just the original.
+		return path, nil
+	}
+	img, err := imaging.Decode(bytes.NewReader(data), imaging.AutoOrientation(true))
+	if err != nil {
+		return "", fmt.Errorf("failed to decode image: %w", err)
+	}
+	format, err := imaging.FormatFromFilename(path)
+	if err != nil {
+		return "", err
+	}
+	for _, size := range mediaimage.S3Sizes() {
+		var buf bytes.Buffer
+		// Fit keeps the aspect ratio and never enlarges.
+		if err := imaging.Encode(&buf, imaging.Fit(img, size.X, size.Y, imaging.CatmullRom), format); err != nil {
+			return "", fmt.Errorf("failed to encode %dx%d copy: %w", size.X, size.Y, err)
+		}
+		// Same key as the URL mediaimage.Thumb returns.
+		key, _ := lib.ThumbS3(path, size.X, size.Y)
+		if err := cmp.putS3(ctx, key, http.DetectContentType(buf.Bytes()), buf.Bytes()); err != nil {
+			return "", err
+		}
+	}
+	return path, nil
 }
 
-func (cmp *uploader) resizeImage(data []byte, width, height int) (image.Image, error) {
-	// cfg.Log.Println("--- resizeImage ---")
-	// Decode the image
-	img, _, err := image.Decode(bytes.NewReader(data))
-	// cfg.Log.Println("img:", img)
+func (cmp *uploader) putS3(ctx context.Context, key, contentType string, data []byte) error {
+	_, err := config.AwsS3.PutObject(ctx, &s3.PutObjectInput{
+		Bucket:               aws.String(os.Getenv("S3_BUCKET")),
+		Key:                  aws.String(key),
+		ACL:                  types.ObjectCannedACLPublicRead,
+		Body:                 bytes.NewReader(data),
+		ContentLength:        aws.Int64(int64(len(data))),
+		ContentType:          aws.String(contentType),
+		ServerSideEncryption: types.ServerSideEncryptionAes256,
+		StorageClass:         types.StorageClassIntelligentTiering,
+	})
 	if err != nil {
-		return nil, err
+		return fmt.Errorf("failed to upload %s to S3: %w", key, err)
 	}
+	return nil
+}
 
-	// Resize the image
-	resizedImage := resize.Resize(uint(width), uint(height), img, resize.Lanczos3)
-	// cfg.Log.Println("resizedImage:", resizedImage)
-	return resizedImage, nil
+// contentType sniffs the bytes, and trusts the client's type only for media
+// formats Go can't recognise. SVG would otherwise be served as text/xml.
+func contentType(filename, declared string, data []byte) string {
+	if strings.EqualFold(filepath.Ext(filename), ".svg") {
+		return "image/svg+xml"
+	}
+	sniffed := http.DetectContentType(data)
+	if sniffed == "application/octet-stream" {
+		for _, prefix := range []string{"image/", "video/", "audio/"} {
+			if strings.HasPrefix(declared, prefix) {
+				return declared
+			}
+		}
+	}
+	return sniffed
 }
 
 func (cmp *uploader) _upload(c *gin.Context, file *multipart.FileHeader) (path string, err error) {
@@ -498,23 +471,6 @@ func (cmp *uploader) _upload(c *gin.Context, file *multipart.FileHeader) (path s
 		return
 	}
 	return path, nil
-}
-
-func (cmp *uploader) _encodeImage(w io.Writer, img image.Image, fileName string) error {
-	// Detect the image format based on the file extension
-	ext := filepath.Ext(fileName)
-	switch ext {
-	case ".jpeg", ".jpg":
-		return jpeg.Encode(w, img, nil)
-	case ".png":
-		return png.Encode(w, img)
-	case ".gif":
-		return gif.Encode(w, img, nil)
-	// Add more cases as needed for other formats
-	default:
-		return jpeg.Encode(w, img, nil)
-		// return fmt.Errorf("unsupported image format: %s", ext)
-	}
 }
 
 func UploadStreamImage(w http.ResponseWriter, r *http.Request) {

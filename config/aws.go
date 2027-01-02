@@ -72,7 +72,11 @@ func InitAws() {
 		panic(err)
 	}
 
-	AwsS3 = s3v2.NewFromConfig(cfg)
+	AwsS3 = s3v2.NewFromConfig(cfg, func(o *s3v2.Options) {
+		// S3-compatible stores (DigitalOcean Spaces) may reject the checksum
+		// trailers the SDK otherwise adds to every upload.
+		o.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
+	})
 
 	// Initialize MinIO client
 	minioClient, err := minio.New(s3Domain, &minio.Options{

@@ -66,8 +66,20 @@ func Thumb(file string, width int, height int) string {
 	return image_thumb
 }
 
+// S3StorageDir is the bucket folder originals are stored in: the part of
+// S3_CDN_STORAGEPATH after S3_CDN_ENDPOINT, "uploads/storage" when they don't
+// share a base. Resized copies go to the same path with "storage" -> "cache".
+func S3StorageDir() string {
+	dir, ok := strings.CutPrefix(os.Getenv("S3_CDN_STORAGEPATH"), strings.TrimRight(os.Getenv("S3_CDN_ENDPOINT"), "/")+"/")
+	dir = strings.Trim(dir, "/")
+	if !ok || os.Getenv("S3_CDN_ENDPOINT") == "" || dir == "" {
+		return "uploads/storage"
+	}
+	return dir
+}
+
 func ThumbS3(originalURL string, width int, height int) (string, string) {
-	originalURL = fmt.Sprintf("uploads/storage/%s", originalURL)
+	originalURL = fmt.Sprintf("%s/%s", S3StorageDir(), originalURL)
 	cacheKey := generateCacheKey(originalURL, width, height)
 	thumb := fmt.Sprintf("%s/%s", os.Getenv("S3_CDN_ENDPOINT"), cacheKey)
 	return cacheKey, thumb
